@@ -1,10 +1,11 @@
 
-import { lazy, Suspense, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, type ReactNode } from "react"
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from '@/lib/query-client'
 import { ThemeProvider } from "@/routes/providers"
 import { SettingsProvider, DocumentTitle, useSettings } from "@/routes/settings-provider"
 import { useQueryInvalidation } from '@/hooks/use-query-invalidation'
+import { useOrg } from '@/hooks/use-employees'
 import { EmojiFavicon } from '@/components/emoji-favicon'
 import { GatewayProvider } from '@/hooks/use-gateway'
 import { AuthGate, AuthProvider } from "@/routes/auth-provider"
@@ -20,6 +21,27 @@ const TalkContextBridge = lazy(() =>
     default: module.TalkContextBridge,
   })),
 )
+
+/** Hydrate the local identity cache from the org roster. EmployeeAvatar reads
+ *  `employeeOverrides` by name, so this is what makes an emoji chosen in one
+ *  browser show up for every name-only avatar in another (issue #93). The
+ *  employee YAML stays authoritative; a local pick with no server value is
+ *  kept for installs that predate the field. */
+function EmployeeEmojiSync() {
+  const { data: org } = useOrg()
+  const { settings, setEmployeeOverride } = useSettings()
+  useEffect(() => {
+    const employees = org?.employees
+    if (!employees?.length) return
+    for (const employee of employees) {
+      const serverEmoji = employee.emoji
+      if (!serverEmoji) continue
+      if (settings.employeeOverrides[employee.name]?.emoji === serverEmoji) continue
+      setEmployeeOverride(employee.name, { emoji: serverEmoji })
+    }
+  }, [org, settings.employeeOverrides, setEmployeeOverride])
+  return null
+}
 
 function QueryInvalidationBridge() {
   useQueryInvalidation()
@@ -61,6 +83,7 @@ export function ClientProviders({ children }: { children: ReactNode }) {
                 <DocumentTitle />
                 <EmojiFavicon />
                 <QueryInvalidationBridge />
+                <EmployeeEmojiSync />
                 {/* Before the host bridge, so the sink is registered by the
                     time a frame can route into it. */}
                 <PluginNotices />

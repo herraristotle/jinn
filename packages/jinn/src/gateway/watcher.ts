@@ -100,27 +100,47 @@ export function isUnwatchedPluginPath(target: string): boolean {
     .some((segment) => UNWATCHED_PLUGIN_DIRS.has(segment));
 }
 
+/**
+ * Watch one file by watching its parent directory.
+ *
+ * A watcher bound to the file's own inode goes deaf when a writer replaces the
+ * file (tmp + rename, or a rapid git revert): chokidar re-arms on the inode it
+ * saw, and a second replacement can land before that re-arm finishes, leaving
+ * the watch attached to an unlinked inode forever. Watching the directory sees
+ * every replacement as an add. Issue #152.
+ */
+export function watchFile(file: string, onChange: () => void): FSWatcher {
+  const target = path.resolve(file);
+  const dir = path.dirname(target);
+  const watcher = watch(dir, {
+    ignoreInitial: true,
+    depth: 0,
+    ignored: (candidate) => {
+      const resolved = path.resolve(candidate);
+      return resolved !== dir && resolved !== target;
+    },
+    awaitWriteFinish: { stabilityThreshold: 300 },
+  });
+  watcher.on("all", (event, changed) => {
+    if (event !== "add" && event !== "change") return;
+    if (path.resolve(changed) === target) onChange();
+  });
+  return watcher;
+}
+
 export function startWatchers(callbacks: WatcherCallbacks): void {
   const DEBOUNCE_MS = 500;
 
-  const configWatcher = watch(CONFIG_PATH, {
-    ignoreInitial: true,
-    awaitWriteFinish: { stabilityThreshold: 300 },
-  });
-  configWatcher.on(
-    "change",
+  const configWatcher = watchFile(
+    CONFIG_PATH,
     debounce(() => {
       logger.info("config.yaml changed, reloading...");
       callbacks.onConfigReload();
     }, DEBOUNCE_MS),
   );
 
-  const cronWatcher = watch(CRON_JOBS, {
-    ignoreInitial: true,
-    awaitWriteFinish: { stabilityThreshold: 300 },
-  });
-  cronWatcher.on(
-    "change",
+  const cronWatcher = watchFile(
+    CRON_JOBS,
     debounce(() => {
       logger.info("cron/jobs.json changed, reloading...");
       callbacks.onCronReload();

@@ -26,6 +26,7 @@ import { readNewSessionSelector, writeNewSessionSelector } from '@/components/ch
 import { Slot } from '@/contrib/slot'
 import { AREAS } from '@/contrib/types'
 import type { EnginesResponse } from '@/lib/api'
+import { engineSupportsPty } from '@/lib/engine-registry'
 import type { Message, MediaAttachment } from '@/lib/conversations'
 import type { GatewayEvent, GatewayEventListener } from '@jinn/gateway-events'
 
@@ -333,7 +334,9 @@ export function ChatPane({
             effortLevel: selector.effortLevel,
             speech,
           })
-          if (viewMode === 'cli' && (!selector.engine || engineRegistry?.engines?.[selector.engine]?.supportsPty)) (params as Record<string, unknown>).mode = 'interactive'
+          // Unknown capability keeps the interactive request rather than silently
+          // sending a headless turn while the registry loads (#122).
+          if (viewMode === 'cli' && engineSupportsPty(engineRegistry, selector.engine) !== false) (params as Record<string, unknown>).mode = 'interactive'
           const session = (await api.createSession(params)) as Record<string, unknown>
           if (shouldPersistNewSessionSelector({ selectedEmployee, manuallyChanged: newSessionSelectorDirtyRef.current })) {
             writeNewSessionSelector(selector)
@@ -344,7 +347,7 @@ export function ChatPane({
         } else {
           // CLI view → route to the interactive PTY engine so the user sees the prompt
           // get injected into the live xterm + claude's streaming response.
-          const mode = viewMode === 'cli' && engineRegistry?.engines?.[String(currentSession?.engine ?? '')]?.supportsPty ? 'interactive' : undefined
+          const mode = viewMode === 'cli' && engineSupportsPty(engineRegistry, String(currentSession?.engine ?? '')) !== false ? 'interactive' : undefined
           sessionQueue.adopt(userMsg.id, await api.sendMessage(sid, { message, interrupt: interrupt || undefined, attachments: attachmentIds, mode, speech: speech || undefined }))
           onRefresh?.()
         }

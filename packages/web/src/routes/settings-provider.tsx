@@ -102,15 +102,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         // The emoji lives only in gateway config, so an absent one means unset —
         // it has to clear a stale local value rather than leave it standing.
         operatorEmoji: onboarding.operatorEmoji ?? null,
+        portalEmoji: onboarding.portalEmoji ?? null,
       }
-      if (
-        merged.companyName === prev.companyName &&
-        merged.portalName === prev.portalName &&
-        merged.operatorName === prev.operatorName &&
-        merged.operatorEmoji === prev.operatorEmoji
-      ) {
-        return prev
-      }
+      const identityKeys = ["companyName", "portalName", "operatorName", "operatorEmoji", "portalEmoji"] as const
+      if (identityKeys.every((key) => merged[key] === prev[key])) return prev
       saveSettings(merged)
       return merged
     })

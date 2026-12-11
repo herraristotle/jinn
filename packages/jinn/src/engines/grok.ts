@@ -6,6 +6,7 @@ import type { InterruptibleEngine, EngineRunOpts, EngineResult, StreamDelta } fr
 import { logger } from "../shared/logger.js";
 import { extractActivityReceiptId } from "../shared/activity-receipts.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { killProcessTree, spawnableCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { tailTranscriptLines, type TranscriptTailer } from "./transcript-tailer.js";
 import { prepareGrokProjectMcpConfig, cleanupGrokProjectMcpConfig, grokJinnSessionEnv, type GrokMcpAttachHandle } from "./grok-mcp.js";
@@ -495,7 +496,9 @@ export class GrokEngine implements InterruptibleEngine {
         cleanupGrokProjectMcpConfig(grokMcp);
       };
 
-      const proc = spawn(bin, args, {
+      const launch = spawnableCommand(bin, args);
+      const proc = spawn(launch.command, launch.args, {
+        ...launch.options,
         cwd: opts.cwd,
         // GRS-018/GRS-017: the per-session caller identity rides the grok CHILD
         // env (grok forwards its full env to the MCP servers it spawns), because
@@ -782,6 +785,7 @@ export class GrokEngine implements InterruptibleEngine {
     if (proc.exitCode !== null) return;
     try {
       if (process.platform !== "win32" && proc.pid) process.kill(-proc.pid, signal);
+      else if (process.platform === "win32") killProcessTree(proc);
       else proc.kill(signal);
     } catch (err) {
       logger.debug(`Failed to send ${signal} to Grok process: ${err instanceof Error ? err.message : err}`);

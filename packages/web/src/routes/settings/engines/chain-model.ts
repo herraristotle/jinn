@@ -28,9 +28,11 @@ export interface SessionsFallbackConfig {
   fallbackEngine?: string | null
 }
 
+const ENGINE_LABELS: Record<string, string> = { opencode: "OpenCode", omp: "OMP", pi: "Pi" }
+
 /** An engine name as the operator reads it, matching the Default Engine picker. */
 export function engineLabel(name: string): string {
-  return name.charAt(0).toUpperCase() + name.slice(1)
+  return ENGINE_LABELS[name] ?? name.charAt(0).toUpperCase() + name.slice(1)
 }
 
 export function chainFor(engines: EnginesConfig | undefined, engine: string): string[] {

@@ -24,6 +24,8 @@ export interface PortalConfig {
   portalName?: string;
   operatorName?: string;
   operatorEmoji?: string;
+  /** The portal's own mark in the brand chrome, distinct from the operator's. */
+  portalEmoji?: string;
   language?: string;
   onboarded?: boolean;
   setupComplete?: boolean;
@@ -98,6 +100,12 @@ export interface JinnConfig {
     antigravity?: { bin?: string; model?: string; effortLevel?: string; childEffortOverride?: string; fallback?: EngineName[] ; fallbackModelMap?: Record<string, string> };
     grok?: { bin?: string; model?: string; effortLevel?: string; childEffortOverride?: string; fallback?: EngineName[] ; fallbackModelMap?: Record<string, string> };
     pi?: { bin?: string; model?: string; effortLevel?: string; childEffortOverride?: string; fallback?: EngineName[] ; fallbackModelMap?: Record<string, string> };
+    /** OpenCode v2 engine. `bin` optional — PATH-resolved. No Jinn effort flag;
+     *  a model variant (`provider/model#variant`) carries the model's own effort. */
+    opencode?: { bin?: string; model?: string; fallback?: EngineName[] ; fallbackModelMap?: Record<string, string> };
+    /** OMP (oh-my-pi) engine. `bin` optional — PATH-resolved. Thinking levels
+     *  are per-model (`omp models --json`), surfaced as effortLevels. */
+    omp?: { bin?: string; model?: string; effortLevel?: string; childEffortOverride?: string; fallback?: EngineName[] ; fallbackModelMap?: Record<string, string> };
     /** Hermes (`hermes` CLI) engine. `bin` optional — PATH-resolved. No effort. */
     hermes?: { bin?: string; model?: string; fallback?: EngineName[] ; fallbackModelMap?: Record<string, string> };
   };

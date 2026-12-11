@@ -34,6 +34,7 @@ import { codexMcpConfigArgs, prepareCodexSessionHome } from "../../engines/codex
 import { prepareGrokProjectMcpConfig, cleanupGrokProjectMcpConfig, grokJinnSessionEnv, JINN_GROK_MCP_MARKER } from "../../engines/grok-mcp.js";
 import { buildAcpMcpServers } from "../../engines/hermes-mcp.js";
 import { writePiJinnMcpExtension, cleanupPiJinnMcpExtension, piJinnSessionEnv } from "../../engines/pi-mcp.js";
+import { writeOpenCodeMcpConfig, cleanupOpenCodeConfig } from "../../engines/opencode-mcp.js";
 import {
   ensureAntigravityJinnMcpConfig,
   antigravityJinnSessionEnv,
@@ -68,7 +69,7 @@ describe("per-engine jinn-server wiring (GRS-018 seam for GRS-017 default-on)", 
   it("covers every MCP-capable engine (fails when the set grows without a wiring test here)", () => {
     // If a new engine joins MCP_CAPABLE_ENGINES, add its attach-artifact case
     // below and extend this list — the seam must stay complete.
-    expect([...MCP_CAPABLE_ENGINES].sort()).toEqual(["antigravity", "claude", "codex", "grok", "hermes", "pi"]);
+    expect([...MCP_CAPABLE_ENGINES].sort()).toEqual(["antigravity", "claude", "codex", "grok", "hermes", "omp", "opencode", "pi"]);
   });
 
   it("claude: temp-file JSON carries the jinn spec verbatim, non-secret env only, and cleans up", () => {
@@ -289,6 +290,42 @@ describe("per-engine jinn-server wiring (GRS-018 seam for GRS-017 default-on)", 
       });
       expect(piJinnSessionEnv(resolveMcpServers(ON, undefined))).toEqual({});
       expect(piJinnSessionEnv(undefined)).toEqual({});
+    });
+
+    it("omp: reuses the Pi-compatible extension and child-env identity channel", () => {
+      const resolved = stamped();
+      const capability = capabilityOf(resolved);
+      const handle = writePiJinnMcpExtension(resolved, SID);
+      try {
+        expect(handle.attached).toBe(true);
+        if (!handle.attached) throw new Error("expected omp MCP extension to attach");
+        expectPosixMode(fs.statSync(handle.extensionPath), 0o600);
+        expect(fs.readFileSync(handle.extensionPath, "utf-8")).toContain("registerTool");
+      } finally {
+        cleanupPiJinnMcpExtension(handle);
+      }
+      expect(piJinnSessionEnv(resolved)).toEqual({ JINN_SESSION_ID: SID, JINN_SESSION_CAPABILITY: capability });
+    });
+
+    it("opencode: mcp.servers carries the jinn spec and its identity env in a 0600 per-session document", () => {
+      const resolved = stamped();
+      const capability = capabilityOf(resolved);
+      const handle = writeOpenCodeMcpConfig(resolved, SID);
+      expect(handle.attached).toBe(true);
+      try {
+        if (!handle.attached) throw new Error("expected opencode MCP config to attach");
+        expectPosixMode(fs.statSync(handle.configPath), 0o600);
+        const raw = fs.readFileSync(handle.configPath, "utf-8");
+        expect(raw).not.toContain(TOKEN);
+        const jinn = JSON.parse(raw).mcp.servers.jinn;
+        expect(jinn.type).toBe("local");
+        expect(jinn.environment.JINN_SESSION_ID).toBe(SID);
+        expect(jinn.environment.JINN_SESSION_CAPABILITY).toBe(capability);
+        expect(jinn.environment.JINN_GATEWAY_URL).toBe(GATEWAY_URL);
+      } finally {
+        cleanupOpenCodeConfig(handle);
+      }
+      expect(handle.attached && fs.existsSync(handle.configPath)).toBe(false);
     });
 
     it("antigravity: guarded Gemini config carries only process-global jinn MCP data; identity rides the child env", () => {

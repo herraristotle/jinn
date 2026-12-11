@@ -232,6 +232,11 @@ export default function LimitsPage() {
               {Object.values(data?.engines ?? {}).map((engine) => (
                 <EngineCard key={engine.name} engine={engine} now={now} />
               ))}
+              {Object.keys(data?.engines ?? {}).length === 0 ? (
+                <p className="text-[13px] text-[var(--text-secondary)]">
+                  No engine reported limits. Start the gateway, then refresh.
+                </p>
+              ) : null}
             </div>
           )}
         </div>

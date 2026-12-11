@@ -4,6 +4,7 @@ import { resolvePaneTitle, safePaneTitle } from '@/components/chat/chat-pane-tit
 import { FileOpenContext } from '@/components/chat/file-open-context'
 import type { CommsPeekData } from '@/components/chat/thread-peek'
 import type { DelegatedActivity } from '@/lib/api'
+import { engineSupportsPty } from '@/lib/engine-registry'
 import type { ViewMode } from '@/lib/view-mode'
 import { ChatGrid } from './chat-grid'
 import { deriveChatGridIds } from './grid-placement'
@@ -65,9 +66,11 @@ function sessionForGridId(props: MultiChatGridProps, gridId: string): string | n
   return gridId === props.pickerPane?.paneKey ? null : gridId
 }
 
-function viewModeForPane(owner: MultiChatGridProps, sessionId: string | null, cliAvailable: boolean): ViewMode {
+function viewModeForPane(owner: MultiChatGridProps, sessionId: string | null, cliAvailable: boolean | undefined): ViewMode {
   if (!sessionId) return owner.primary.viewMode
-  return cliAvailable ? owner.viewModeFor(sessionId) : 'chat'
+  // Unknown (registry loading) keeps the persisted view; only a known non-PTY
+  // engine coerces to chat (#122).
+  return cliAvailable === false ? 'chat' : owner.viewModeFor(sessionId)
 }
 
 function focusTriggerForPane(owner: MultiChatGridProps, sessionId: string | null): number {
@@ -94,9 +97,9 @@ function panePeek(owner: MultiChatGridProps, sessionId: string | null): PaneProp
   return sessionId ? (peek) => owner.onPeek(sessionId, peek) : undefined
 }
 
-function paneCliAvailable(owner: MultiChatGridProps, sessionId: string | null): boolean {
+function paneCliAvailable(owner: MultiChatGridProps, sessionId: string | null): boolean | undefined {
   const engine = sessionId ? owner.metaById[sessionId]?.engine : undefined
-  return !engine || owner.runtime.engineRegistry?.engines?.[engine]?.supportsPty === true
+  return engineSupportsPty(owner.runtime.engineRegistry, engine)
 }
 
 function titleForGridId(owner: MultiChatGridProps, gridId: string): string {

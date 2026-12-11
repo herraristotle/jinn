@@ -218,7 +218,7 @@ export function FilterBar({
           </DropdownMenuItem>
           {employees.map((employee) => (
             <DropdownMenuItem key={employee.name} className={ITEM_CLASS} onClick={() => onChange({ ...filters, assignee: employee.name })}>
-              <EmployeeAvatar name={employee.name} size={20} fontSize={10} className="bg-[var(--fill-secondary)]" />
+              <EmployeeAvatar name={employee.name} emoji={employee.emoji} size={20} fontSize={10} className="bg-[var(--fill-secondary)]" />
               {employee.displayName}<MenuCheck on={filters.assignee === employee.name} />
             </DropdownMenuItem>
           ))}
@@ -413,7 +413,7 @@ export function FilterBar({
                 </DropdownMenuItem>
                 {employees.map((employee) => (
                   <DropdownMenuItem key={employee.name} className={ITEM_CLASS} onClick={() => onChange({ ...filters, assignee: employee.name })}>
-                    <EmployeeAvatar name={employee.name} size={20} fontSize={10} className="bg-[var(--fill-secondary)]" />
+                    <EmployeeAvatar name={employee.name} emoji={employee.emoji} size={20} fontSize={10} className="bg-[var(--fill-secondary)]" />
                     {employee.displayName}<MenuCheck on={filters.assignee === employee.name} />
                   </DropdownMenuItem>
                 ))}

@@ -13,6 +13,7 @@ import {
 } from '@/components/chat/chat-route-helpers'
 import { useGateway } from '@/hooks/use-gateway'
 import { useModelRegistry } from '@/hooks/use-model-registry'
+import { engineSupportsPty } from '@/lib/engine-registry'
 import { PageLayout } from '@/components/page-layout'
 import { ChatSidebar, type SidebarOrder } from '@/components/chat/chat-sidebar'
 import { NavRibbon } from '@/components/pill-nav'
@@ -764,13 +765,18 @@ function ChatPage() {
     // instead of ChatPane, but the underlying session selection is preserved.
   }, [chatTabs.hydrated, chatTabs.activeTab, selectedId, handleSelect, navigate])
 
-  const cliModeAvailable = !sessionMeta?.engine || engineRegistry?.engines?.[sessionMeta.engine]?.supportsPty === true
+  const supportsPty = engineSupportsPty(engineRegistry, sessionMeta?.engine)
+  const cliModeAvailable = supportsPty === true
   const activeSessionTab = chatTabs.activeTab?.kind === 'session' ? chatTabs.activeTab : null
   const viewSwitchLocked = sessionMeta?.engine === 'codex' && activeSessionTab?.sessionId === focusedSessionId && activeSessionTab.status === 'running'
   const cliTitle = viewSwitchLocked
     ? 'Codex view switching is locked while a turn is running'
-    : cliModeAvailable ? undefined : 'CLI view is not available for this engine'
-  const effectiveViewMode: ViewMode = cliModeAvailable ? viewMode : 'chat'
+    : supportsPty === undefined
+      ? 'Engine capabilities are still loading'
+      : cliModeAvailable ? undefined : 'CLI view is not available for this engine'
+  // Keep the persisted choice while the registry is unknown; only a known
+  // non-PTY engine coerces to chat (#122).
+  const effectiveViewMode: ViewMode = supportsPty === false ? 'chat' : viewMode
 
   const moreMenu = (
     <ChatHeaderMenu

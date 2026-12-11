@@ -383,6 +383,22 @@ export async function runSetup(opts?: { force?: boolean }): Promise<void> {
     info("Install with: npm install -g @xai-official/grok");
   }
 
+  // 4b. Check for OpenCode v2 and OMP binaries
+  const openCodePath = whichBin("opencode");
+  if (openCodePath) {
+    ok(`opencode found at ${openCodePath}`);
+  } else {
+    fail("opencode not found");
+    info("Install OpenCode v2: curl -fsSL https://opencode.ai/install | bash");
+  }
+  const ompPath = whichBin("omp");
+  if (ompPath) {
+    ok(`omp found at ${ompPath}`);
+  } else {
+    fail("omp not found");
+    info("Install oh-my-pi: curl -fsSL https://raw.githubusercontent.com/can1357/oh-my-pi/main/install.sh | bash");
+  }
+
   // 4a. Check for hermes binary
   const hermesPath = whichBin("hermes");
   if (hermesPath) {
@@ -394,9 +410,9 @@ export async function runSetup(opts?: { force?: boolean }): Promise<void> {
 
   // 5. Loudly warn if NO engine is installed — the gateway will start, but it
   //     cannot run any session until at least one engine CLI is on PATH.
-  if (!claudePath && !codexPath && !grokPath && !hermesPath) {
+  if (!claudePath && !codexPath && !grokPath && !hermesPath && !openCodePath && !ompPath) {
     console.log("");
-    warn("No AI engine CLI found (claude, codex, grok, or hermes).");
+    warn("No AI engine CLI found (claude, codex, grok, hermes, opencode, or omp).");
     warn("The gateway will start, but sessions will fail until you install one above.");
   }
 
@@ -422,9 +438,19 @@ export async function runSetup(opts?: { force?: boolean }): Promise<void> {
     if (ver) ok(`hermes --version: ${ver}`);
     else warn("hermes --version failed");
   }
+  if (openCodePath) {
+    const ver = runVersion("opencode");
+    if (ver) ok(`opencode --version: ${ver}`);
+    else warn("opencode --version failed");
+  }
+  if (ompPath) {
+    const ver = runVersion("omp");
+    if (ver) ok(`omp --version: ${ver}`);
+    else warn("omp --version failed");
+  }
   // A successful --version does NOT mean the engine is authenticated — the #1
   // silent fresh-install failure. Nudge the login step explicitly.
-  if (claudePath || codexPath || grokPath || hermesPath) {
+  if (claudePath || codexPath || grokPath || hermesPath || openCodePath || ompPath) {
     warn("A successful --version does NOT mean the engine is logged in.");
     if (claudePath) info("First run? Launch `claude` once and use /login to authenticate.");
     if (codexPath) info("First run? Launch `codex` once and sign in to authenticate.");
@@ -464,7 +490,7 @@ export async function runSetup(opts?: { force?: boolean }): Promise<void> {
 
   let chosenName = defaultName;
   let chosenCompanyName = defaultName;
-  type SetupEngine = "claude" | "codex" | "grok" | "hermes";
+  type SetupEngine = "claude" | "codex" | "grok" | "hermes" | "opencode" | "omp";
   let chosenEngine: SetupEngine = "claude";
 
   if (isInteractive) {
@@ -487,6 +513,8 @@ export async function runSetup(opts?: { force?: boolean }): Promise<void> {
     if (codexPath) engines.push("codex");
     if (grokPath) engines.push("grok");
     if (hermesPath) engines.push("hermes");
+    if (openCodePath) engines.push("opencode");
+    if (ompPath) engines.push("omp");
 
     if (engines.length > 1) {
       const defaultEngine = engines.includes("claude") ? "claude" : engines[0];

@@ -172,3 +172,37 @@ describe("the unstated-reset park", () => {
     expect(delayMs).toBeLessThanOrEqual(910_000);
   });
 });
+
+describe("detectRateLimit with overage", () => {
+  it("is not limited when overage is active, despite a rejected status", () => {
+    const result = makeResult({
+      error: "Claude usage limit reached",
+      rateLimit: { status: "rejected", resetsAt: 9999999999, isUsingOverage: true },
+    });
+    expect(detectRateLimit(result)).toEqual({ limited: false });
+  });
+
+  it("is not limited when overage is active and the error text reads as a limit", () => {
+    const result = makeResult({
+      error: "rate limit exceeded",
+      rateLimit: { isUsingOverage: true },
+    });
+    expect(detectRateLimit(result).limited).toBe(false);
+  });
+
+  it("stays limited when overage is absent", () => {
+    const result = makeResult({
+      error: "Claude usage limit reached",
+      rateLimit: { status: "rejected" },
+    });
+    expect(detectRateLimit(result).limited).toBe(true);
+  });
+
+  it("stays limited when overage is explicitly false", () => {
+    const result = makeResult({
+      error: "Claude usage limit reached",
+      rateLimit: { status: "rejected", isUsingOverage: false },
+    });
+    expect(detectRateLimit(result).limited).toBe(true);
+  });
+});

@@ -76,7 +76,8 @@ interface ModelSelectorRowProps {
   contextTokens?: number | null
 }
 
-const engineLabelOf = (e: string) => (e ? e.charAt(0).toUpperCase() + e.slice(1) : '')
+const ENGINE_LABELS: Record<string, string> = { opencode: 'OpenCode', omp: 'OMP', pi: 'Pi' }
+const engineLabelOf = (e: string) => (e ? ENGINE_LABELS[e] ?? e.charAt(0).toUpperCase() + e.slice(1) : '')
 const effortLabelOf = (lvl: string) => lvl.charAt(0).toUpperCase() + lvl.slice(1)
 
 /** Live `prefers-reduced-motion` flag; transitions collapse to instant when true. */

@@ -77,7 +77,22 @@ export default function SettingsPage() {
   const [claudeModelLabel, setClaudeModelLabel] = useState("")
 
   // Model/capability registry — drives the model + effort dropdowns (no hardcoded lists).
-  const { data: modelRegistry } = useModelRegistry()
+  const { data: modelRegistry, isError: registryError } = useModelRegistry()
+  // The default-engine select must never render blank because the registry
+  // request is still in flight: keep the configured value visible and name the
+  // unknown state, rather than passing an empty options list (#122).
+  const engineOptions = () => {
+    const entries = Object.values(modelRegistry?.engines ?? {})
+    if (entries.length) {
+      return entries.map((e) => ({ value: e.name, label: e.name.charAt(0).toUpperCase() + e.name.slice(1), disabled: !e.available }))
+    }
+    const current = config.engines?.default ?? "claude"
+    return [{
+      value: current,
+      label: `${current.charAt(0).toUpperCase() + current.slice(1)} — ${registryError ? "engine registry unavailable" : "loading engines…"}`,
+      disabled: false,
+    }]
+  }
   const modelOptions = (engine: string, fallback: Array<{ value: string; label: string }>) => {
     const models = modelRegistry?.engines?.[engine]?.models ?? []
     return models.length ? models.map((m) => ({ value: m.id, label: m.label })) : fallback
@@ -547,7 +562,7 @@ export default function SettingsPage() {
                   <SettingsSelect
                     value={config.engines?.default ?? "claude"}
                     onChange={(v) => updateConfig(["engines", "default"], v)}
-                    options={Object.values(modelRegistry?.engines ?? {}).map((e) => ({ value: e.name, label: e.name.charAt(0).toUpperCase() + e.name.slice(1), disabled: !e.available }))}
+                    options={engineOptions()}
                   />
                 </FieldRow>
               </Section>

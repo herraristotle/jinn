@@ -5,6 +5,7 @@ import readline from "node:readline";
 import type { InterruptibleEngine, EngineRunOpts, EngineResult } from "../shared/types.js";
 import { logger } from "../shared/logger.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { killProcessTree, spawnableCommand } from "../shared/windows-spawn.js";
 import { JINN_HOME } from "../shared/paths.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { cleanupPiJinnMcpExtension, piJinnSessionEnv, writePiJinnMcpExtension, type PiMcpExtensionHandle } from "./pi-mcp.js";
@@ -154,7 +155,9 @@ export class PiEngine implements InterruptibleEngine {
     const cleanEnv = { ...this.buildCleanEnv(trackingId), ...piJinnSessionEnv(opts.resolvedMcp) };
 
     return new Promise((resolve, reject) => {
-      const proc = spawn(bin, args, {
+      const launch = spawnableCommand(bin, args);
+      const proc = spawn(launch.command, launch.args, {
+        ...launch.options,
         cwd: opts.cwd,
         env: cleanEnv,
         stdio: ["pipe", "pipe", "pipe"],
@@ -438,6 +441,8 @@ export class PiEngine implements InterruptibleEngine {
     try {
       if (process.platform !== "win32" && proc.pid) {
         process.kill(-proc.pid, signal);
+      } else if (process.platform === "win32") {
+        killProcessTree(proc);
       } else {
         proc.kill(signal);
       }

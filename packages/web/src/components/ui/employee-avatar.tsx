@@ -10,6 +10,9 @@ export const OPERATOR_DEFAULT_EMOJI = "\u{1F308}"
 
 interface EmployeeAvatarProps {
   name: string
+  /** The employee's own server-side emoji. Takes precedence over the local cache,
+   *  so a mark follows the employee to any browser (issue #93). */
+  emoji?: string
   /** Shown when this name has no chosen emoji. Defaults to the name's pool entry. */
   fallback?: string
   size?: number
@@ -19,15 +22,16 @@ interface EmployeeAvatarProps {
   onClick?: () => void
 }
 
-function emojiFor(name: string, fallback: string | undefined, settings: JinnSettings): string {
+function emojiFor(name: string, serverEmoji: string | undefined, fallback: string | undefined, settings: JinnSettings): string {
   // "operator" is the reserved actor kind on the wire, not an employee name, so
   // it resolves from the operator's own setting instead of the employee overrides.
   const chosen = name === "operator" ? settings.operatorEmoji : settings.employeeOverrides[name]?.emoji
-  return chosen || fallback || emojiForName(name)
+  return serverEmoji || chosen || fallback || emojiForName(name)
 }
 
 export function EmployeeAvatar({
   name,
+  emoji: serverEmoji,
   fallback,
   size = 32,
   fontSize: fontSizeOverride,
@@ -36,7 +40,7 @@ export function EmployeeAvatar({
   onClick,
 }: EmployeeAvatarProps) {
   const { settings } = useSettings()
-  const emoji = emojiFor(name, fallback, settings)
+  const emoji = emojiFor(name, serverEmoji, fallback, settings)
   const fontSize = fontSizeOverride ?? Math.round(size * 0.6)
 
   return (

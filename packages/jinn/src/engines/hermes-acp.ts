@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { InterruptibleEngine, EngineRunOpts, EngineResult } from "../shared/types.js";
 import { logger } from "../shared/logger.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { killProcessTree, spawnableCommand } from "../shared/windows-spawn.js";
 import { HermesRpc } from "./hermes-jsonrpc.js";
 import { mapSessionUpdate, extractPromptText, reduceAgentText, isFinalMessageUpdate, initAdvertisesFinalMarker } from "./hermes-protocol.js";
 import { buildPromptWithPlatformContext } from "./platform-context.js";
@@ -41,7 +42,9 @@ export class HermesAcpEngine implements InterruptibleEngine {
 
   /** Test seam — overridden in unit tests to inject a fake server. */
   protected spawnProc(bin: string, cwd: string, jinnSessionId?: string): ProcHandle {
-    const child: ChildProcess = spawn(bin, ["acp"], {
+    const launch = spawnableCommand(bin, ["acp"]);
+    const child: ChildProcess = spawn(launch.command, launch.args, {
+      ...launch.options,
       stdio: ["pipe", "pipe", "ignore"],
       cwd,
       detached: process.platform !== "win32",
@@ -56,6 +59,7 @@ export class HermesAcpEngine implements InterruptibleEngine {
     return {
       rpc,
       killProc: () => {
+        if (process.platform === "win32") { killProcessTree(child); return; }
         try { process.kill(-child.pid!, "SIGTERM"); } catch { try { child.kill("SIGTERM"); } catch { /* ignore */ } }
       },
       isAliveProc: () => child.exitCode === null && !child.killed,

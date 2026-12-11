@@ -229,17 +229,39 @@ export function computeInteractiveCost(transcriptPath: string, model?: string, a
   return { cost, turns: u.assistantTurns };
 }
 
+/** Read the StopFailure overage fields defensively: the relay may deliver a
+ *  boolean or its string form, and anything else is not a usable value. */
+function stopFailureOverage(payload: HookPayload): Pick<EngineRateLimitInfo, "isUsingOverage" | "overageStatus" | "overageDisabledReason"> {
+  const out: Pick<EngineRateLimitInfo, "isUsingOverage" | "overageStatus" | "overageDisabledReason"> = {};
+  const rawUsing = payload.is_using_overage;
+  if (typeof rawUsing === "boolean") out.isUsingOverage = rawUsing;
+  else if (typeof rawUsing === "string") {
+    const normalized = rawUsing.trim().toLowerCase();
+    if (normalized === "true") out.isUsingOverage = true;
+    else if (normalized === "false") out.isUsingOverage = false;
+  }
+  if (typeof payload.overage_status === "string") out.overageStatus = payload.overage_status;
+  if (typeof payload.overage_disabled_reason === "string") out.overageDisabledReason = payload.overage_disabled_reason;
+  return out;
+}
+
 /**
  * Map a StopFailure payload to an EngineRateLimitInfo in the shape ClaudeEngine
  * produces from `rate_limit_event` JSON, so detectRateLimit() and manager.ts's
  * wait-retry machinery work unchanged. The payload never names the reset, so a
  * rate-limit failure — and only that one — asks the account's usage source.
+ * Overage billing is the exception: the session is still usable, so the lookup
+ * (which can reach the keychain and the network) is skipped entirely.
  */
 export async function rateLimitFromStopFailure(payload: HookPayload | undefined): Promise<EngineRateLimitInfo | null> {
   if (!payload || payload.hook_event_name !== "StopFailure") return null;
   if (payload.error !== "rate_limit") return null;
+  const overage = stopFailureOverage(payload);
+  if (overage.isUsingOverage === true) {
+    return { status: "rejected", rateLimitType: "interactive_detected", ...overage };
+  }
   const resetsAt = await claudeResetsAtSeconds();
-  return { status: "rejected", rateLimitType: "interactive_detected", ...(resetsAt === undefined ? {} : { resetsAt }) };
+  return { status: "rejected", rateLimitType: "interactive_detected", ...(resetsAt === undefined ? {} : { resetsAt }), ...overage };
 }
 
 /**

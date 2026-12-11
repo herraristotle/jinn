@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TURN_STALL_VISIBLE_MS } from '@/components/chat/session-signals'
 import { emojiForName } from '@/lib/emoji-pool'
-import { ChatPaneTitleBar } from '../chat-pane-title-bar'
+import { ChatPaneTitleBar, paneViewControls } from '../chat-pane-title-bar'
 
 describe('ChatPaneTitleBar', () => {
   it('renders pane identity with a quiet id and a stable trailing cluster', () => {
@@ -191,5 +191,25 @@ describe('ChatPaneTitleBar', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
 
     await waitFor(() => expect(document.querySelector('[data-chat-pane-title]')?.getAttribute('title')).toBe('Durable title'))
+  })
+})
+
+describe('paneViewControls', () => {
+  const session = { id: 'a', status: 'idle', engine: 'claude' } as never
+
+  it('names the unknown state instead of claiming the engine has no CLI', () => {
+    // #122: while /api/engines is in flight the control is disabled, but the
+    // tooltip must say so rather than asserting a capability it has not read.
+    expect(paneViewControls(session, undefined).cliTitle).toBe('Engine capabilities are still loading')
+  })
+
+  it('reports a known non-PTY engine as unavailable', () => {
+    const registry = {
+      default: 'claude',
+      engines: {
+        claude: { name: 'claude', available: true, defaultModel: 'm', effortMechanism: 'none', models: [], supportsPty: false },
+      },
+    } as never
+    expect(paneViewControls(session, registry).cliTitle).toBe('CLI view is not available for this engine')
   })
 })

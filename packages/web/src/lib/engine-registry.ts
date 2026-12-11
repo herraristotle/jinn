@@ -36,3 +36,20 @@ export interface EnginesResponse {
   default: string;
   engines: Record<string, EngineRegistryEntry>;
 }
+
+/**
+ * Whether an engine can serve the interactive PTY view.
+ *
+ * `undefined` means the registry has not arrived (or failed): the answer is
+ * unknown, not `false`. Collapsing unknown to `false` silently forces the chat
+ * view and drops the interactive mode from sends while the request is in
+ * flight (issue #122). Consumers should keep the user's choice until they know.
+ */
+export function engineSupportsPty(
+  registry: EnginesResponse | undefined,
+  engine: string | undefined,
+): boolean | undefined {
+  if (!engine) return true
+  if (!registry) return undefined
+  return registry.engines?.[engine]?.supportsPty === true
+}

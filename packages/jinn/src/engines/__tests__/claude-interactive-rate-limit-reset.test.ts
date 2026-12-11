@@ -40,3 +40,72 @@ describe("rateLimitFromStopFailure", () => {
     expect(claudeResetsAtSeconds).not.toHaveBeenCalled();
   });
 });
+
+describe("rateLimitFromStopFailure overage mapping", () => {
+  it("maps the snake_case overage fields to camelCase", async () => {
+    const rl = await rateLimitFromStopFailure({
+      hook_event_name: "StopFailure",
+      error: "rate_limit",
+      is_using_overage: true,
+      overage_status: "active",
+      overage_disabled_reason: "org_disabled",
+    });
+    expect(rl).toEqual({
+      status: "rejected",
+      rateLimitType: "interactive_detected",
+      isUsingOverage: true,
+      overageStatus: "active",
+      overageDisabledReason: "org_disabled",
+    });
+  });
+
+  it("does not ask the usage source when overage is active", async () => {
+    const rl = await rateLimitFromStopFailure({
+      hook_event_name: "StopFailure",
+      error: "rate_limit",
+      is_using_overage: true,
+    });
+    expect(claudeResetsAtSeconds).not.toHaveBeenCalled();
+    expect(rl).toEqual({
+      status: "rejected",
+      rateLimitType: "interactive_detected",
+      isUsingOverage: true,
+    });
+  });
+
+  it("still asks the usage source when overage is absent", async () => {
+    const rl = await rateLimitFromStopFailure({ hook_event_name: "StopFailure", error: "rate_limit" });
+    expect(claudeResetsAtSeconds).toHaveBeenCalledTimes(1);
+    expect(rl).toEqual({ status: "rejected", rateLimitType: "interactive_detected", resetsAt: RESETS_AT });
+  });
+
+  it("still asks the usage source when overage is explicitly false", async () => {
+    const rl = await rateLimitFromStopFailure({
+      hook_event_name: "StopFailure",
+      error: "rate_limit",
+      is_using_overage: false,
+    });
+    expect(claudeResetsAtSeconds).toHaveBeenCalledTimes(1);
+    expect(rl).toEqual({
+      status: "rejected",
+      rateLimitType: "interactive_detected",
+      resetsAt: RESETS_AT,
+      isUsingOverage: false,
+    });
+  });
+
+  it("reads string overage flags defensively", async () => {
+    const rl = await rateLimitFromStopFailure({
+      hook_event_name: "StopFailure",
+      error: "rate_limit",
+      is_using_overage: "true",
+      overage_status: 42,
+    });
+    expect(claudeResetsAtSeconds).not.toHaveBeenCalled();
+    expect(rl).toEqual({
+      status: "rejected",
+      rateLimitType: "interactive_detected",
+      isUsingOverage: true,
+    });
+  });
+});

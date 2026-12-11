@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -207,6 +207,41 @@ describe("prepareCodexSessionHome", () => {
     expect(fs.existsSync(authLink)).toBe(true);
     expect(fs.lstatSync(authLink).isSymbolicLink()).toBe(true);
     expect(fs.realpathSync(authLink)).toBe(fs.realpathSync(path.join(realHome, "auth.json")));
+  });
+
+  it("falls back to a hardlink when a file symlink is refused (Windows EPERM)", () => {
+    const symlink = vi.spyOn(fs, "symlinkSync").mockImplementation(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    });
+    try {
+      const home = prepareCodexSessionHome(jinnResolvedWithCapability(), "sess-1", { baseDir })!;
+      const auth = path.join(home.home, "auth.json");
+      expect(fs.existsSync(auth)).toBe(true);
+      expect(fs.lstatSync(auth).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(auth, "utf8")).toBe(fs.readFileSync(path.join(realHome, "auth.json"), "utf8"));
+    } finally {
+      symlink.mockRestore();
+    }
+  });
+
+  it("copies auth.json with 0600 when neither symlink nor hardlink is available", () => {
+    const symlink = vi.spyOn(fs, "symlinkSync").mockImplementation(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    });
+    const link = vi.spyOn(fs, "linkSync").mockImplementation(() => {
+      throw Object.assign(new Error("EXDEV: cross-device link"), { code: "EXDEV" });
+    });
+    try {
+      const home = prepareCodexSessionHome(jinnResolvedWithCapability(), "sess-1", { baseDir })!;
+      const auth = path.join(home.home, "auth.json");
+      expect(fs.existsSync(auth)).toBe(true);
+      expect(fs.lstatSync(auth).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(auth, "utf8")).toBe(fs.readFileSync(path.join(realHome, "auth.json"), "utf8"));
+      if (process.platform !== "win32") expectPosixMode(fs.statSync(auth), 0o600);
+    } finally {
+      symlink.mockRestore();
+      link.mockRestore();
+    }
   });
 
   it("shares immutable/cache-heavy Codex assets instead of duplicating them per session", () => {

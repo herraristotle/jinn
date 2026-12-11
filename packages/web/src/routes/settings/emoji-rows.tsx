@@ -18,6 +18,36 @@ const ERROR_CLASS =
   "mt-[var(--space-2)] rounded-[var(--radius-lg)] p-[8px_10px] text-[length:var(--text-caption1)] text-[var(--system-red)]"
 const ERROR_WASH = { background: "color-mix(in srgb, var(--system-red) 8%, transparent)" }
 
+function EmojiSaveError({ what, error }: { what: string; error: string }) {
+  return (
+    <p role="alert" className={ERROR_CLASS} style={ERROR_WASH}>
+      Could not save the {what} emoji: {error}. It is unchanged. Check that the gateway is
+      running and pick again.
+    </p>
+  )
+}
+
+function EmojiFreeText({
+  value,
+  onChange,
+  onCommit,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onCommit: () => void
+}) {
+  return (
+    <input
+      type="text"
+      className={cn(CONTROL_CLASS, "w-[96px] text-center")}
+      placeholder={PORTAL_DEFAULT_EMOJI}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onCommit}
+    />
+  )
+}
+
 /** The icon on the operator's own comments and messages. Persisted in gateway
  *  config rather than localStorage, so it follows them to any browser. */
 export function OperatorEmojiRow() {
@@ -61,12 +91,7 @@ export function OperatorEmojiRow() {
           <EmojiPicker current={current} onSelect={choose} onClose={() => setPickerOpen(false)} />
         )}
       </div>
-      {saveError && (
-        <p role="alert" className={ERROR_CLASS} style={ERROR_WASH}>
-          Could not save the operator emoji: {saveError}. It is unchanged. Check that the gateway
-          is running and pick again.
-        </p>
-      )}
+      {saveError && <EmojiSaveError what="operator" error={saveError} />}
     </div>
   )
 }
@@ -74,15 +99,45 @@ export function OperatorEmojiRow() {
 /** One control instead of the old duplicate pair (a picker section + a raw text
  *  input both writing the same setting). The button opens the searchable picker;
  *  the small field still accepts free-form marks (letters, custom glyphs). */
-export function PortalEmojiRow() {
+function usePortalEmoji() {
   const { settings, setPortalEmoji } = useSettings()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [draft, setDraft] = useState(settings.portalEmoji ?? "")
-  const current = settings.portalEmoji ?? PORTAL_DEFAULT_EMOJI
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const latestSave = useRef(0)
 
   useEffect(() => {
     setDraft(settings.portalEmoji ?? "")
   }, [settings.portalEmoji])
+
+  // The portal emoji is gateway config, not a browser preference: persist it the
+  // same way the operator emoji does, and take the local pick back if the write
+  // fails so no browser shows a value the company won't (issue #93).
+  const save = (emoji: string | null) => {
+    const previous = settings.portalEmoji
+    const saveId = ++latestSave.current
+    setPortalEmoji(emoji)
+    setSaveError(null)
+    api.completeOnboarding({ portalEmoji: emoji ?? "" }).catch((err: unknown) => {
+      if (saveId !== latestSave.current) return
+      setPortalEmoji(previous)
+      setSaveError(err instanceof Error ? err.message : String(err))
+    })
+  }
+
+  return {
+    current: settings.portalEmoji ?? PORTAL_DEFAULT_EMOJI,
+    pickerOpen,
+    setPickerOpen,
+    draft,
+    setDraft,
+    saveError,
+    save,
+  }
+}
+
+export function PortalEmojiRow() {
+  const { current, pickerOpen, setPickerOpen, draft, setDraft, saveError, save } = usePortalEmoji()
 
   return (
     <div>
@@ -97,25 +152,19 @@ export function PortalEmojiRow() {
         >
           {current}
         </button>
-        <input
-          type="text"
-          className={cn(CONTROL_CLASS, "w-[96px] text-center")}
-          placeholder={"\u{1F9DE}\u{FE0F}"}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => setPortalEmoji(draft || null)}
-        />
+        <EmojiFreeText value={draft} onChange={setDraft} onCommit={() => save(draft || null)} />
         {pickerOpen && (
           <EmojiPicker
             current={current}
             onSelect={(emoji) => {
-              setPortalEmoji(emoji)
+              save(emoji)
               setPickerOpen(false)
             }}
             onClose={() => setPickerOpen(false)}
           />
         )}
       </div>
+      {saveError && <EmojiSaveError what="portal" error={saveError} />}
     </div>
   )
 }

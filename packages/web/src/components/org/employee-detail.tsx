@@ -144,6 +144,7 @@ export function EmployeeDetail({
             <div className="relative">
               <EmployeeAvatar
                 name={employee.name}
+                emoji={employee.emoji}
                 size={36}
                 onClick={() => setShowAvatarPicker(!showAvatarPicker)}
               />
@@ -151,8 +152,15 @@ export function EmployeeDetail({
                 <EmojiPicker
                   current={currentEmoji}
                   onSelect={(emoji) => {
-                    setEmployeeOverride(employee.name, { emoji: emoji === emojiForName(employee.name) ? undefined : emoji });
+                    const next = emoji === emojiForName(employee.name) ? null : emoji;
+                    // The employee record is the source of truth (issue #93); keep
+                    // the local cache in step so every avatar updates at once.
+                    setEmployeeOverride(employee.name, { emoji: next ?? undefined });
                     setShowAvatarPicker(false);
+                    void api.updateEmployee(employee.name, { emoji: next }).then(
+                      (updated) => { if (updated.employee) setEmployee(updated.employee) }, 
+                      () => setEmployeeOverride(employee.name, { emoji: employee.emoji }),
+                    );
                   }}
                   onClose={() => setShowAvatarPicker(false)}
                 />

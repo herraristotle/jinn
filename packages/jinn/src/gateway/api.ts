@@ -4711,6 +4711,7 @@ export async function handleApiRequest(
         portalName: config.portal?.portalName ?? null,
         operatorName: config.portal?.operatorName ?? null,
         operatorEmoji: config.portal?.operatorEmoji ?? null,
+        portalEmoji: config.portal?.portalEmoji ?? null,
       });
     }
 
@@ -4719,7 +4720,7 @@ export async function handleApiRequest(
       const _parsed = await readJsonBody(req, res);
       if (!_parsed.ok) return;
       const body = _parsed.body as any;
-      const { companyName, companyPrefix, portalName, operatorName, operatorEmoji, language, engine, model, effortLevel } = body;
+      const { companyName, companyPrefix, portalName, operatorName, operatorEmoji, portalEmoji, language, engine, model, effortLevel } = body;
       const config = context.getConfig();
       // Todos v2: prefixes are per-namespace and never freeze — a changed company
       // prefix mints future Todos under its own sequence. Only validity is checked.
@@ -4753,6 +4754,7 @@ export async function handleApiRequest(
           ...(portalName !== undefined && { portalName: portalName || undefined }),
           ...(operatorName !== undefined && { operatorName: operatorName || undefined }),
           ...(operatorEmoji !== undefined && { operatorEmoji: operatorEmoji || undefined }),
+          ...(portalEmoji !== undefined && { portalEmoji: portalEmoji || undefined }),
           ...(language !== undefined && { language: language || undefined }),
         },
       };

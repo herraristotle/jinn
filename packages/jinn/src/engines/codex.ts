@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { InterruptibleEngine, EngineRunOpts, EngineResult, StreamDelta, ResolvedMcpConfig, McpServerStdioConfig } from "../shared/types.js";
 import { logger } from "../shared/logger.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { killProcessTree, spawnableCommand } from "../shared/windows-spawn.js";
 import { CODEX_HOMES_DIR } from "../shared/paths.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { costOfUsage } from "../shared/model-pricing.js";
@@ -287,19 +288,38 @@ export function prepareCodexSessionHome(
   linkSharedCodexHomeFiles(home, realHome);
   const realAuth = path.join(realHome, "auth.json");
   const linkAuth = path.join(home, "auth.json");
-  try {
-    if (fs.existsSync(realAuth)) {
-      const already =
-        fs.existsSync(linkAuth) &&
-        fs.lstatSync(linkAuth).isSymbolicLink() &&
-        fs.readlinkSync(linkAuth) === realAuth;
-      if (!already) {
-        try { fs.rmSync(linkAuth, { force: true }); } catch { /* ignore */ }
+  if (fs.existsSync(realAuth)) {
+    // The symlink is the best case: a token refresh writes through to the real
+    // home. Windows without elevation or Developer Mode refuses file symlinks
+    // (EPERM), so fall back to a hardlink and then a copy — either is better
+    // than a CODEX_HOME with no auth.json, which 401s every session (#98).
+    // A hardlink/copy is not a symlink, so the `already` check refreshes it on
+    // the next turn rather than pinning a stale refresh token.
+    const already =
+      fs.existsSync(linkAuth) &&
+      fs.lstatSync(linkAuth).isSymbolicLink() &&
+      fs.readlinkSync(linkAuth) === realAuth;
+    if (!already) {
+      try { fs.rmSync(linkAuth, { force: true }); } catch { /* ignore */ }
+      try {
         fs.symlinkSync(realAuth, linkAuth);
+      } catch {
+        try {
+          fs.linkSync(realAuth, linkAuth);
+        } catch {
+          try {
+            fs.copyFileSync(realAuth, linkAuth);
+            try { fs.chmodSync(linkAuth, 0o600); } catch { /* best effort */ }
+            logger.warn(
+              "Codex per-session home: symlink and hardlink unavailable; copied auth.json. " +
+                "Token refreshes may not propagate until the next turn re-copies it.",
+            );
+          } catch (err) {
+            logger.warn(`Codex per-session home: could not link or copy auth.json (${err instanceof Error ? err.message : err}); codex may fail to authenticate`);
+          }
+        }
       }
     }
-  } catch (err) {
-    logger.warn(`Codex per-session home: could not link auth.json (${err instanceof Error ? err.message : err}); codex may fail to authenticate`);
   }
 
   // Merge the operator's base config.toml, then append the jinn MCP stanza so the
@@ -541,7 +561,9 @@ export class CodexEngine implements InterruptibleEngine {
     const nativeAgents = new CodexNativeAgents(transcriptSessionsDir, opts.resumeSessionId);
 
     return new Promise((resolve, reject) => {
-      const proc = spawn(bin, args, {
+      const launch = spawnableCommand(bin, args);
+      const proc = spawn(launch.command, launch.args, {
+        ...launch.options,
         cwd: opts.cwd,
         env: cleanEnv,
         stdio: ["pipe", "pipe", "pipe"],
@@ -1028,6 +1050,8 @@ export class CodexEngine implements InterruptibleEngine {
     try {
       if (process.platform !== "win32" && proc.pid) {
         process.kill(-proc.pid, signal);
+      } else if (process.platform === "win32") {
+        killProcessTree(proc);
       } else {
         proc.kill(signal);
       }

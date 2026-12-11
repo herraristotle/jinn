@@ -27,6 +27,8 @@ import { CodexEngine, startCodexSessionHomeSweeps } from "../engines/codex.js";
 import { CodexInteractiveEngine } from "../engines/codex-interactive.js";
 import { createAntigravityEnginePair } from "../engines/antigravity-runtime.js";
 import { PiEngine } from "../engines/pi.js";
+import { OmpEngine } from "../engines/omp.js";
+import { OpenCodeEngine } from "../engines/opencode.js";
 import { GrokEngine } from "../engines/grok.js";
 import { GrokInteractiveEngine } from "../engines/grok-interactive.js";
 import { HermesAcpEngine } from "../engines/hermes-acp.js";
@@ -639,7 +641,9 @@ export async function startGateway(
   });
   const hermesInteractiveEngine = new HermesInteractiveEngine(hermesLifecycle);
   const piEngine = new PiEngine();
-  logger.info("Engines initialized: claude (interactive PTY), codex (headless + interactive PTY), antigravity (headless + interactive PTY), grok (headless + interactive PTY), hermes (headless + interactive PTY), pi");
+  const ompEngine = new OmpEngine();
+  const openCodeEngine = new OpenCodeEngine();
+  logger.info("Engines initialized: claude (interactive PTY), codex (headless + interactive PTY), antigravity (headless + interactive PTY), grok (headless + interactive PTY), hermes (headless + interactive PTY), pi, opencode, omp");
 
   const codexEngine = new CodexEngine();
   const grokEngine = new GrokEngine();
@@ -655,6 +659,8 @@ export async function startGateway(
   engines.set("grok", grokEngine);
   engines.set("hermes", hermesEngine);
   engines.set("pi", piEngine);
+  engines.set("opencode", openCodeEngine);
+  engines.set("omp", ompEngine);
 
   // PTY-capable engines, keyed by engine name — the /ws/pty handler routes by
   // session.engine so the xterm view attaches to the right engine.

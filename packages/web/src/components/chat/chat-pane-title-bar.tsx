@@ -5,6 +5,7 @@ import type { PaneSessionActions } from '@/components/chat/pane-session-actions'
 import { splitTitleId } from '@/components/chat/chat-tabs'
 import { getStatusDot, StatusDot, type Session, useStallClock } from '@/components/chat/session-signals'
 import type { BackgroundActivity, DelegatedActivity, EnginesResponse } from '@/lib/api'
+import { engineSupportsPty } from '@/lib/engine-registry'
 import { emojiForName } from '@/lib/emoji-pool'
 import type { ViewMode } from '@/lib/view-mode'
 
@@ -62,14 +63,19 @@ export function paneTitleBarState(input: {
 
 export function paneViewControls(session: Session, engineRegistry?: EnginesResponse) {
   const engine = typeof session.engine === 'string' ? session.engine : undefined
-  const cliModeAvailable = !engine || engineRegistry?.engines?.[engine]?.supportsPty === true
+  const supportsPty = engineSupportsPty(engineRegistry, engine)
+  // Unknown capability (registry still loading) keeps the control disabled, but
+  // says so; `false` is reserved for "this engine has no CLI view" (#122).
+  const cliModeAvailable = supportsPty === true
   const viewSwitchLocked = engine === 'codex' && session.status === 'running'
   return {
     cliModeAvailable,
     viewSwitchLocked,
     cliTitle: viewSwitchLocked
       ? 'Codex view switching is locked while a turn is running'
-      : cliModeAvailable ? undefined : 'CLI view is not available for this engine',
+      : supportsPty === undefined
+        ? 'Engine capabilities are still loading'
+        : cliModeAvailable ? undefined : 'CLI view is not available for this engine',
   }
 }
 

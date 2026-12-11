@@ -143,6 +143,8 @@ export interface EmployeeUpdate {
   reportsTo?: string | string[];
   cliFlags?: string[];
   alwaysNotify?: boolean;
+  /** Emoji icon. null clears it; the UI falls back to a name-hashed mark. */
+  emoji?: string | null;
 }
 
 /** The set of YAML keys the update path is allowed to write. `name` is never here. */
@@ -157,6 +159,7 @@ const WRITABLE_FIELDS = [
   "reportsTo",
   "cliFlags",
   "alwaysNotify",
+  "emoji",
 ] as const;
 
 const VALID_RANKS: ReadonlyArray<Employee["rank"]> = [
@@ -322,6 +325,21 @@ export function validateEmployeeUpdate(
       return { ok: false, error: "alwaysNotify must be a boolean" };
     }
     updates.alwaysNotify = body.alwaysNotify;
+  }
+
+  // --- emoji (one grapheme pair at most; null clears) ---
+  if (body.emoji !== undefined) {
+    if (body.emoji === null) {
+      updates.emoji = null;
+    } else if (typeof body.emoji !== "string") {
+      return { ok: false, error: "emoji must be a string or null" };
+    } else {
+      const value = body.emoji.trim();
+      if (!value || [...value].length > 8) {
+        return { ok: false, error: "emoji must be 1-8 characters" };
+      }
+      updates.emoji = value;
+    }
   }
 
   if (Object.keys(updates).length === 0) {

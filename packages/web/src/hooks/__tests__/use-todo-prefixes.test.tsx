@@ -18,6 +18,7 @@ const onboarding = {
   portalName: "Portal",
   operatorName: "Operator",
   operatorEmoji: null,
+  portalEmoji: null,
 }
 
 function testQueryClient() {

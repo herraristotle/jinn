@@ -23,6 +23,8 @@ const RATE_LIMIT_ENGINE_LABELS: Record<string, string> = {
   grok: "Grok",
   pi: "Pi",
   hermes: "Hermes",
+  opencode: "OpenCode",
+  omp: "OMP",
 };
 
 /** Human-facing provider/engine name for rate-limit state and notifications. */
@@ -67,6 +69,13 @@ export function isDeadSessionError(result: EngineResult): boolean {
 }
 
 export function detectRateLimit(result: EngineResult): RateLimitDetection {
+  // Overage billing keeps the session usable: the provider reports a limit, but
+  // the request succeeds on extra usage, so parking or falling back would abort
+  // a working turn.
+  if (result.rateLimit?.isUsingOverage === true) {
+    return { limited: false };
+  }
+
   const resetsAt = typeof result.rateLimit?.resetsAt === "number"
     ? result.rateLimit.resetsAt
     : undefined;

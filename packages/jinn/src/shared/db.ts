@@ -2,7 +2,7 @@
 // initialize transaction; each core module owns its own DDL in its migrate.ts and
 // this composition root sequences them in a fixed order.
 import path from 'node:path';
-import { mkdirSync, existsSync, statSync, statfsSync, copyFileSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, existsSync, statSync, statfsSync, copyFileSync, writeFileSync, readFileSync, readdirSync, rmSync, openSync, closeSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { SESSIONS_DB } from './paths.js';
 import { getPackageVersion } from './version.js';
@@ -175,8 +175,91 @@ function dropActivityLedgerSchema(database: Database.Database): void {
   for (const table of present) database.exec(`DROP TABLE ${table}`);
 }
 
+const INIT_LOCK = `${SESSIONS_DB}.init.lock`;
+const INIT_LOCK_WAIT_MS = 60_000;
+// A crashed initializer leaves its pid in the file. Five minutes is far longer
+// than any migration this repo runs; after that the lock is reclaimable even if
+// its pid was reused by an unrelated process.
+const INIT_LOCK_STALE_MS = 5 * 60_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists but belongs to another user.
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** True when the lock names a dead process or is older than the stale bound. */
+function isStaleLock(lockPath: string): boolean {
+  try {
+    const [rawPid, rawAt] = readFileSync(lockPath, 'utf8').trim().split(/\s+/);
+    const pid = Number(rawPid);
+    const at = Number(rawAt);
+    if (!Number.isFinite(pid) || !Number.isFinite(at)) return true;
+    return Date.now() - at > INIT_LOCK_STALE_MS || !isProcessAlive(pid);
+  } catch {
+    // Unreadable/malformed: a writer may be between create and write, so only
+    // reclaim when the file itself is old enough to be abandoned.
+    try { return Date.now() - statSync(lockPath).mtimeMs > INIT_LOCK_STALE_MS; } catch { return true; }
+  }
+}
+
+/**
+ * Serialize `initDb` across processes. SQLite's busy handler makes individual
+ * statements wait, but the preflight read, pre-migration snapshot and the
+ * multi-statement migration are a sequence, and 16 processes racing that
+ * sequence exhaust every busy budget (#121). The lock file is created with
+ * O_EXCL, so acquisition is atomic without a SQLite connection.
+ */
+function acquireInitLock(): () => void {
+  const lockPath = INIT_LOCK;
+  const deadline = Date.now() + INIT_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      try { writeFileSync(fd, `${process.pid} ${Date.now()}`); } finally { closeSync(fd); }
+      return () => {
+        try {
+          const [pid] = readFileSync(lockPath, 'utf8').split(/\s+/);
+          if (Number(pid) === process.pid) rmSync(lockPath, { force: true });
+        } catch { /* another initializer already reclaimed it */ }
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    if (isStaleLock(lockPath)) {
+      try { rmSync(lockPath, { force: true }); } catch { /* raced with another reclaimer */ }
+      continue;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `Timed out after ${INIT_LOCK_WAIT_MS / 1000}s waiting for another process to initialize the session database. ` +
+          `If no Jinn process is starting, remove ${lockPath} and retry.`,
+      );
+    }
+    sleepSync(25);
+  }
+}
+
 export function initDb(): Database.Database {
   if (db) return db;
+  mkdirSync(path.dirname(SESSIONS_DB), { recursive: true });
+  const releaseInitLock = acquireInitLock();
+  try {
+    return initDbLocked();
+  } finally {
+    releaseInitLock();
+  }
+}
+
+function initDbLocked(): Database.Database {
   // Fail fast on a near-full disk before any write — running out of space during
   // a migration is the classic corruption trigger.
   preflightSessionDiskSpace();
@@ -195,7 +278,6 @@ export function initDb(): Database.Database {
       }
     }
   }
-  mkdirSync(path.dirname(SESSIONS_DB), { recursive: true });
   // Snapshot the existing DB before an upgrade migration mutates it (version-gated,
   // so this runs once per upgrade, never on a steady-state boot).
   maybeBackupBeforeMigration();

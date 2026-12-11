@@ -9,6 +9,8 @@ import type {
 import { logger } from "./logger.js";
 import { resolveBin, isInstalled } from "./resolve-bin.js";
 import { discoverPiModels } from "./pi-models.js";
+import { discoverOmpModels } from "./omp-models.js";
+import { discoverOpenCodeModels } from "./opencode-models.js";
 import {
   CLAUDE_ALIAS_IDS,
   discoverClaudeEffortLevels,
@@ -52,7 +54,7 @@ import {
  */
 
 /** Engines registered in this build (mirrors server.ts engine map). */
-export const ENGINE_NAMES = ["claude", "codex", "antigravity", "grok", "pi", "hermes"] as const;
+export const ENGINE_NAMES = ["claude", "codex", "antigravity", "grok", "pi", "hermes", "opencode", "omp"] as const;
 export type EngineName = (typeof ENGINE_NAMES)[number];
 export const PTY_VIEW_ENGINE_NAMES = ["claude", "codex", "antigravity", "grok", "hermes"] as const; // engines with a /ws/pty view
 export type PtyViewEngineName = (typeof PTY_VIEW_ENGINE_NAMES)[number];
@@ -65,6 +67,8 @@ const ENGINE_BIN: Record<EngineName, string> = {
   grok: "grok",
   pi: "pi",
   hermes: "hermes",
+  opencode: "opencode",
+  omp: "omp",
 };
 
 const EFFORT_MECHANISM: Record<EngineName, EffortMechanism> = {
@@ -74,6 +78,8 @@ const EFFORT_MECHANISM: Record<EngineName, EffortMechanism> = {
   grok: "grok-flag",
   pi: "pi-flag",
   hermes: "none",
+  opencode: "none",
+  omp: "pi-flag",
 };
 
 export const CODEX_DEFAULT_MODEL = "gpt-5.5";
@@ -88,6 +94,8 @@ const SYNTH_DEFAULTS: Record<EngineName, { supportsEffort: boolean; effortLevels
   // provider/id form keeps it well-typed for the engine's split.
   pi: { supportsEffort: false, effortLevels: [], fallbackModel: "ollama/gemma4:12b" },
   hermes: { supportsEffort: false, effortLevels: HERMES_EFFORT_LEVELS, fallbackModel: "openai-codex:gpt-5.5" },
+  opencode: { supportsEffort: false, effortLevels: [], fallbackModel: "opencode/big-pickle" },
+  omp: { supportsEffort: true, effortLevels: ["minimal", "low", "medium", "high", "xhigh"], fallbackModel: "local/big-pickle" },
 };
 
 /** Optional per-engine `bin` override from config. */
@@ -95,12 +103,26 @@ function engineBinOverride(config: JinnConfig, name: EngineName): string | undef
   return (config.engines as unknown as Record<string, { bin?: string } | undefined>)[name]?.bin;
 }
 
+/** PATH probing is the expensive part of building the registry on a WSL/network
+ *  PATH; a burst of registry rebuilds must not re-stat every directory per engine.
+ *  A short TTL still notices a CLI installed while the gateway is running, and
+ *  the six-hour model refresh is far outside it. */
+const availabilityCache = new Map<string, { at: number; available: boolean }>();
+const AVAILABILITY_TTL_MS = 30_000;
+
 /** Whether an engine's binary is installed (gates UI visibility). */
 export function engineAvailable(config: JinnConfig, name: EngineName): boolean {
   const bin = ENGINE_BIN[name];
   // Unknown engine name (e.g. a typo in config.sessions.fallbackEngine) → not available.
   if (!bin) return false;
-  return isInstalled(bin, engineBinOverride(config, name));
+  const override = engineBinOverride(config, name);
+  const key = `${bin}\0${override ?? ""}`;
+  const cached = availabilityCache.get(key);
+  const now = Date.now();
+  if (cached && now - cached.at < AVAILABILITY_TTL_MS) return cached.available;
+  const available = isInstalled(bin, override);
+  availabilityCache.set(key, { at: now, available });
+  return available;
 }
 
 /** Type guard: is `name` one of the known engines? */
@@ -116,6 +138,8 @@ const ENGINE_INSTALL_HINT: Record<EngineName, string> = {
   grok: "npm install -g @xai-official/grok, then run grok once to authenticate",
   pi: "install the Pi CLI",
   hermes: "install the Hermes CLI: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+  opencode: "install OpenCode v2: curl -fsSL https://opencode.ai/install | bash",
+  omp: "install oh-my-pi: curl -fsSL https://raw.githubusercontent.com/can1357/oh-my-pi/main/install.sh | bash",
 };
 
 /** Actionable error message for a session blocked by a missing engine binary. */
@@ -138,6 +162,10 @@ let discoveredAntigravityModels: AntigravityModelDiscovery | null = null;
 let discoveredGrokModels: GrokModelDiscovery | null = null;
 /** Snapshot of dynamically-discovered Hermes models (null until first discovery). */
 let discoveredHermesModels: HermesModelDiscovery | null = null;
+/** Snapshot of dynamically-discovered OpenCode models (null until first discovery). */
+let discoveredOpenCodeModels: ModelInfo[] | null = null;
+/** Snapshot of dynamically-discovered OMP models (null until first discovery). */
+let discoveredOmpModels: ModelInfo[] | null = null;
 
 /**
  * Discover Claude's catalog through Claude Code OAuth. This is best-effort and
@@ -158,10 +186,13 @@ export async function refreshClaudeModels(config: JinnConfig): Promise<void> {
     });
     // Zero models means no usable OAuth token (or an empty catalog), and the
     // registry then silently falls back to the hardcoded "<Name> (Latest)"
-    // labels. Warn so that degradation is diagnosable instead of looking like a
-    // real catalog — this failure went unnoticed precisely because it was INFO.
+    // labels. This has now gone unnoticed twice on a log level alone: first at
+    // INFO, then for 24 days at WARN, while the gateway stayed up and every
+    // Claude session failed. A log line is not a signal, so the level is only
+    // half of it — `claudeCatalogIsEmpty()` below is what lets the gateway
+    // announce the state to a human (gateway/background-refresh.ts).
     if (discoveredClaudeModels.models.length === 0) {
-      logger.warn(
+      logger.error(
         "Claude model discovery returned 0 models — no usable OAuth token; " +
           "falling back to the offline alias catalog. Run `claude login` to restore real model names.",
       );
@@ -174,6 +205,17 @@ export async function refreshClaudeModels(config: JinnConfig): Promise<void> {
   } finally {
     invalidateModelRegistry();
   }
+}
+
+/**
+ * Whether the last Claude discovery ran and came back with nothing — the state in
+ * which the registry serves offline alias labels and no Claude session can start.
+ *
+ * `false` while discovery has not run, threw, or the engine is unconfigured: those
+ * leave the snapshot `null`, and only an answered-with-zero is this condition.
+ */
+export function claudeCatalogIsEmpty(): boolean {
+  return discoveredClaudeModels !== null && discoveredClaudeModels.models.length === 0;
 }
 
 export function setDiscoveredClaudeModelsForTest(models: ClaudeModelDiscovery | null): void {
@@ -289,6 +331,44 @@ export async function refreshHermesModels(config: JinnConfig): Promise<void> {
   }
 }
 
+/** Discover OpenCode v2's model list and refresh the registry. Never throws. */
+export async function refreshOpenCodeModels(config: JinnConfig): Promise<void> {
+  if (!engineAvailable(config, "opencode")) {
+    discoveredOpenCodeModels = null;
+    invalidateModelRegistry();
+    return;
+  }
+  try {
+    const bin = resolveBin("opencode", engineBinOverride(config, "opencode"));
+    discoveredOpenCodeModels = await discoverOpenCodeModels(bin);
+    logger.info(`OpenCode model discovery: ${discoveredOpenCodeModels.length} model(s)`);
+  } catch (err) {
+    logger.warn(`OpenCode model discovery failed: ${err instanceof Error ? err.message : err}`);
+    discoveredOpenCodeModels = null;
+  } finally {
+    invalidateModelRegistry();
+  }
+}
+
+/** Discover OMP's model list (`omp models --json`) and refresh the registry. Never throws. */
+export async function refreshOmpModels(config: JinnConfig): Promise<void> {
+  if (!engineAvailable(config, "omp")) {
+    discoveredOmpModels = null;
+    invalidateModelRegistry();
+    return;
+  }
+  try {
+    const bin = resolveBin("omp", engineBinOverride(config, "omp"));
+    discoveredOmpModels = await discoverOmpModels(bin);
+    logger.info(`OMP model discovery: ${discoveredOmpModels.length} model(s)`);
+  } catch (err) {
+    logger.warn(`OMP model discovery failed: ${err instanceof Error ? err.message : err}`);
+    discoveredOmpModels = null;
+  } finally {
+    invalidateModelRegistry();
+  }
+}
+
 let cached: ModelRegistry | null = null;
 
 /** Clear the cached registry. Call on config reload / PUT /api/config. */
@@ -350,6 +430,14 @@ export function buildRegistry(config: JinnConfig): ModelRegistry {
     }
     if (name === "hermes") {
       registry[name] = buildHermesEntry(config, block?.hermes, synthesized[name], available);
+      continue;
+    }
+    if (name === "opencode") {
+      registry[name] = buildDiscoveredEntry("opencode", config, block?.opencode, synthesized[name], available, discoveredOpenCodeModels, "none");
+      continue;
+    }
+    if (name === "omp") {
+      registry[name] = buildDiscoveredEntry("omp", config, block?.omp, synthesized[name], available, discoveredOmpModels, "pi-flag");
       continue;
     }
     const engineBlock = block?.[name];
@@ -514,6 +602,28 @@ function buildHermesEntry(
   if (hermesBlock) return fromEngineModelsConfig("hermes", hermesBlock, available, pinned);
   const known = knownHermesModels(pinned);
   return { name: "hermes", available, defaultModel: known.defaultModel || synthEntry.defaultModel, effortMechanism: "none", models: known.models };
+}
+
+/** Registry entry for an engine whose discovery returns a plain model list. */
+function buildDiscoveredEntry(
+  name: EngineName,
+  config: JinnConfig,
+  engineBlock: EngineModelsConfig | undefined,
+  synthEntry: EngineRegistryEntry,
+  available: boolean,
+  discovered: ModelInfo[] | null,
+  effortMechanism: EngineRegistryEntry["effortMechanism"],
+): EngineRegistryEntry {
+  const pinned = (config.engines as unknown as Record<string, { model?: string } | undefined>)[name]?.model;
+  if (discovered && discovered.length > 0) {
+    let models = discovered;
+    if (pinned && !models.some((m) => m.id === pinned)) {
+      models = [{ id: pinned, label: pinned, supportsEffort: false, effortLevels: [] }, ...models];
+    }
+    return { name, available, defaultModel: pinned || models[0].id, effortMechanism, models };
+  }
+  if (engineBlock) return fromEngineModelsConfig(name, engineBlock, available, pinned);
+  return { ...synthEntry, available };
 }
 
 /** Pi registry entry: discovered models > config `models.pi` block > synthesized. */
