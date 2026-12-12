@@ -246,4 +246,15 @@ describe("validateConfigShape — engine fallback chains", () => {
       sessions: { rateLimitStrategy: "fallback", fallbackEngine: "codex" },
     })).toEqual([]);
   });
+
+  it("accepts a complete sandbox block and refuses values it cannot enforce", () => {
+    expect(validateConfigShape({
+      engines: { claude: {} },
+      sandbox: { mode: "bubblewrap", network: false, writablePaths: ["/srv/work"], readOnlyPaths: ["/srv/ref"] },
+    })).toEqual([]);
+    expect(validateConfigShape({ engines: { claude: {} }, sandbox: { mode: "docker" } }))
+      .toEqual(['sandbox.mode must be "off" or "bubblewrap"']);
+    expect(validateConfigShape({ engines: { claude: {} }, sandbox: { writablePaths: ["relative"] } }))
+      .toEqual(["sandbox.writablePaths must be an array of absolute paths"]);
+  });
 });

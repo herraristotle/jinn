@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import yaml from "js-yaml";
 import { CONFIG_PATH } from "./paths.js";
 import { applyLegacyFallbackMigration, validateEngineFallbackChains, validateEngineFallbackModelMaps } from "./engine-fallback.js";
@@ -84,7 +85,33 @@ export function validateConfigShape(config: unknown): string[] {
   }
 
   problems.push(...validateRealtime(c.realtime));
+  problems.push(...validateSandbox(c.sandbox));
 
+  return problems;
+}
+
+/** Shape-check the sandbox block. A bad mode or relative path must fail at boot,
+ *  not at the first turn, when the error would look like an engine failure. */
+function validateSandbox(sandbox: unknown): string[] {
+  if (sandbox === undefined) return [];
+  if (typeof sandbox !== "object" || sandbox === null || Array.isArray(sandbox)) {
+    return ["sandbox must be a mapping"];
+  }
+  const s = sandbox as Record<string, unknown>;
+  const problems: string[] = [];
+  if (s.mode !== undefined && s.mode !== "off" && s.mode !== "bubblewrap") {
+    problems.push('sandbox.mode must be "off" or "bubblewrap"');
+  }
+  if (s.network !== undefined && typeof s.network !== "boolean") {
+    problems.push("sandbox.network must be a boolean");
+  }
+  for (const key of ["writablePaths", "readOnlyPaths"] as const) {
+    const value = s[key];
+    if (value === undefined) continue;
+    if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !path.isAbsolute(entry))) {
+      problems.push(`sandbox.${key} must be an array of absolute paths`);
+    }
+  }
   return problems;
 }
 
@@ -268,7 +295,7 @@ const CONFIG_TOP_LEVEL_KEY_SET: Record<keyof JinnConfig, true> = {
   jinn: true, gateway: true, engines: true, models: true, connectors: true,
   logging: true, mcp: true, plugins: true, budgets: true, sessions: true,
   cron: true, notifications: true, workflows: true, portal: true, context: true,
-  stt: true, talk: true, realtime: true,
+  stt: true, talk: true, realtime: true, sandbox: true,
 };
 export const CONFIG_TOP_LEVEL_KEYS = Object.keys(CONFIG_TOP_LEVEL_KEY_SET);
 

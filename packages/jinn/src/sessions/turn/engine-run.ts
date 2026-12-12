@@ -2,6 +2,7 @@ import { JINN_HOME } from "../../shared/paths.js";
 import { logger } from "../../shared/logger.js";
 import { selectClaudeModelFallback } from "../../shared/model-fallback.js";
 import { getModelRegistry, refreshClaudeModels } from "../../shared/models.js";
+import { sandboxedEngineBin } from "../../shared/execution-sandbox.js";
 import type { EngineResult, StreamDelta } from "../../shared/types.js";
 import { getSession, insertMessage, updateSessionForAttempt } from "../registry.js";
 import { normalizeBlockDeltaForTurn, type PartialStreamWriter } from "../partial-stream.js";
@@ -37,6 +38,7 @@ export async function runEngineAttempt(args: EngineAttemptArgs): Promise<EngineA
   const { input, plan, surface, partialStream } = args;
   const sessionId = input.session.id;
   const prepared = plan.prepareContext(args.model);
+  const bin = sandboxedEngineBin(input.config, plan.engineName, plan.engineConfig.bin);
 
   const result = await plan.engine.run({
     prompt: plan.promptToRun,
@@ -44,7 +46,7 @@ export async function runEngineAttempt(args: EngineAttemptArgs): Promise<EngineA
     systemPrompt: prepared.systemPrompt,
     platformContextRefresh: prepared.refresh,
     cwd: JINN_HOME,
-    bin: plan.engineConfig.bin,
+    bin,
     model: args.model,
     effortLevel: plan.effortLevel,
     cliFlags: input.employee?.cliFlags,

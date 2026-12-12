@@ -31,8 +31,25 @@ export interface PortalConfig {
   setupComplete?: boolean;
 }
 
+export interface SandboxConfig {
+  /** `off` (default) leaves engine processes on the host. `bubblewrap` runs them
+   *  in a local filesystem sandbox: the workspace and engine state directories
+   *  are writable, the rest of the host is read-only, and the user's home is
+   *  replaced by a tmpfs before those paths are bound back in. Linux-only. */
+  mode?: "off" | "bubblewrap";
+  /** Extra absolute paths to expose read-write. Engine state paths (.claude,
+   *  .codex, .omp, …) are always included when present. */
+  writablePaths?: string[];
+  /** Extra absolute paths to expose read-only. */
+  readOnlyPaths?: string[];
+  /** Share the host network (default true). The engines need it to reach model
+   *  APIs and the loopback gateway; `false` is only useful for offline work. */
+  network?: boolean;
+}
+
 export interface JinnConfig {
   jinn?: { version?: string };
+  sandbox?: SandboxConfig;
   gateway: {
     port: number;
     host: string;

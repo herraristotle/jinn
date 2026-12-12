@@ -25,6 +25,7 @@
 
 import type { RateLimitHandlerOpts, RateLimitOutcome } from "./rate-limit-contract.js";
 import { JINN_HOME } from "../shared/paths.js";
+import { sandboxedEngineBin } from "../shared/execution-sandbox.js";
 import { logger } from "../shared/logger.js";
 import { engineAvailable, type EngineName } from "../shared/models.js";
 import {
@@ -103,7 +104,7 @@ export async function handleRateLimit(opts: RateLimitHandlerOpts): Promise<RateL
       cwd: JINN_HOME,
       // The substitute runs as itself: its own binary, the MCP payload resolved for it,
       // and a model it actually serves — the limited engine's would be meaningless here.
-      bin: substitution.engineConfig.bin,
+      bin: sandboxedEngineBin(config, substituteName, substitution.engineConfig.bin),
       model: substitution.model ?? substitution.engineConfig.model,
       effortLevel: substitution.effortLevel,
       cliFlags: employee?.cliFlags ?? cliFlags,
@@ -208,7 +209,7 @@ export async function handleRateLimit(opts: RateLimitHandlerOpts): Promise<RateL
         systemPrompt,
         platformContextRefresh,
         cwd: JINN_HOME,
-        bin: engineConfig.bin,
+        bin: sandboxedEngineBin(config, session.engine, engineConfig.bin),
         model: currentSession.model ?? engineConfig.model,
         effortLevel,
         cliFlags,
