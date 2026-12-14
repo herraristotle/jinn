@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { cmdExePath, needsCmdShim, spawnableCommand, windowsRoot } from "../windows-spawn.js";
+import { cmdExePath, needsCmdShim, spawnableCommand, spawnablePtyCommand, windowsRoot } from "../windows-spawn.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -101,6 +101,36 @@ describe("spawnableCommand", () => {
     const { args } = spawnableCommand("C:\\tools\\codex.cmd", ["C:\\work\\", "--stdio"]);
     expect(args[3]).toContain('"C:\\work\\\\"');
     expect(args[3]).toContain('"--stdio"');
+  });
+});
+
+describe("spawnablePtyCommand", () => {
+  it("passes a normal binary through off Windows", () => {
+    expect(spawnablePtyCommand("/usr/local/bin/codex", ["app-server"], "linux")).toEqual({
+      command: "/usr/local/bin/codex",
+      args: ["app-server"],
+    });
+  });
+
+  it("does not shim a .cmd-named POSIX executable", () => {
+    expect(spawnablePtyCommand("/usr/local/bin/codex.cmd", ["app-server"], "darwin")).toEqual({
+      command: "/usr/local/bin/codex.cmd",
+      args: ["app-server"],
+    });
+  });
+
+  it("hands node-pty a pre-escaped command line on Windows", () => {
+    // node-pty's Windows backend accepts the pre-escaped string form; passing
+    // argv here would make it quote our cmd.exe line a second time. (#107)
+    const plan = spawnablePtyCommand("C:\\tools\\codex.cmd", ["resume", "--flag"], "win32");
+    expect(plan.command.toLowerCase()).toContain("system32");
+    expect(typeof plan.args).toBe("string");
+    expect(plan.args).toBe('/d /s /c ""C:\\tools\\codex.cmd" "resume" "--flag""');
+  });
+
+  it("keeps a trailing backslash from escaping the closing quote", () => {
+    const plan = spawnablePtyCommand("C:\\tools\\codex.cmd", ["C:\\work\\"], "win32");
+    expect(plan.args).toContain('"C:\\work\\\\"');
   });
 });
 

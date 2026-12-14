@@ -3,6 +3,7 @@ import type { InterruptibleEngine, EngineRunOpts, EngineResult } from "../shared
 import { logger } from "../shared/logger.js";
 import { JINN_HOME } from "../shared/paths.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { PtyLifecycleManager } from "./pty-lifecycle.js";
 import { PtyStreamManager, createPtyHandle, setCapped } from "./pty-stream.js";
@@ -123,7 +124,8 @@ export class HermesInteractiveEngine implements InterruptibleEngine, PtyViewEngi
     const args = buildHermesInteractiveArgs();
     const geom = this.lastGeom.get(jinnSessionId);
     logger.info(`HermesInteractiveEngine spawning ${bin} (geom: ${geom ? `${geom.cols}x${geom.rows}` : "default"})`);
-    const proc = pty.spawn(bin, args, {
+    const launch = spawnablePtyCommand(bin, args);
+    const proc = pty.spawn(launch.command, launch.args, {
       name: "xterm-256color",
       cols: geom?.cols ?? 120,
       rows: geom?.rows ?? 40,

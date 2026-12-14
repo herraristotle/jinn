@@ -1,4 +1,5 @@
 import * as pty from "node-pty";
+import { spawnablePtyCommand } from "../../shared/windows-spawn.js";
 import type { AuthProvider, RunCommand } from "./auth-providers.js";
 
 export type AuthChatId = number | string;
@@ -56,7 +57,10 @@ const DISCOVERY_CODE_PATTERN = /(?:device[\s_-]*code|user[\s_-]*code|one-time\s+
 const AUTH_PREFIX_PATTERN = /^\/auth(?:_[a-z0-9-]+(?:@[A-Za-z0-9_]+)?|@[A-Za-z0-9_]+)?(?:[\s=:]|$)/i;
 export const AUTH_PAYLOAD_PATTERN = /^\/auth(?:_[a-z0-9-]+(?:@[A-Za-z0-9_]+)?|@[A-Za-z0-9_]+)?(?:\s+\S|[=:]\s*\S)/i;
 export const CLOCK: AuthClock = { now: () => Date.now(), setTimeout: (handler, delayMs) => setTimeout(handler, delayMs), clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
-export const DEFAULT_SPAWN_PTY: SpawnPty = (file, args, options) => pty.spawn(file, [...args], options);
+export const DEFAULT_SPAWN_PTY: SpawnPty = (file, args, options) => {
+  const launch = spawnablePtyCommand(file, args);
+  return pty.spawn(launch.command, launch.args, options);
+};
 
 const COMMANDS: Readonly<Record<string, AuthCommand>> = {
   claude: { kind: "start", provider: "claude" }, codex: { kind: "start", provider: "codex" }, status: { kind: "status" }, cancel: { kind: "cancel" },

@@ -25,6 +25,8 @@ export interface EngineHealth {
 }
 export interface EngineRegistryEntry {
   name: string;
+  /** Operator-facing name, when the gateway's engine adapter supplies one. */
+  label?: string;
   available: boolean;
   defaultModel: string;
   effortMechanism: "claude-flag" | "codex-config" | "grok-flag" | "pi-flag" | "none";
@@ -52,4 +54,45 @@ export function engineSupportsPty(
   if (!engine) return true
   if (!registry) return undefined
   return registry.engines?.[engine]?.supportsPty === true
+}
+
+export interface EngineSelectOption {
+  value: string
+  label: string
+  disabled: boolean
+}
+
+const engineLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
+
+/**
+ * Options for the default-engine select.
+ *
+ * Called before `/api/engines` resolves, and when a config names an engine this
+ * gateway does not report, the configured value still has to render: an empty
+ * `<option>` list leaves the operator staring at a blank control with no way to
+ * tell a bad config from a loading registry (#122).
+ */
+export function engineSelectOptions(
+  registry: EnginesResponse | undefined,
+  current: string,
+  state: { error?: boolean } = {},
+): EngineSelectOption[] {
+  const entries = Object.values(registry?.engines ?? {})
+  if (entries.length === 0) {
+    const reason = state.error ? 'engine registry unavailable' : 'loading engines…'
+    return [{ value: current, label: `${engineLabel(current)} — ${reason}`, disabled: false }]
+  }
+  const options = entries.map((entry) => ({
+    value: entry.name,
+    label: entry.label ?? engineLabel(entry.name),
+    disabled: !entry.available,
+  }))
+  if (!options.some((option) => option.value === current)) {
+    options.unshift({
+      value: current,
+      label: `${engineLabel(current)} — not reported by this gateway`,
+      disabled: false,
+    })
+  }
+  return options
 }

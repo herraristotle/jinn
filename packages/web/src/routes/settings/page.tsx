@@ -8,6 +8,7 @@ import { useSettings } from "@/routes/settings-provider"
 import { api } from "@/lib/api"
 import { authFetch } from "@/lib/auth"
 import { useModelRegistry } from "@/hooks/use-model-registry"
+import { engineSelectOptions } from "@/lib/engine-registry"
 import { useOnboarding } from "@/hooks/use-onboarding"
 import { cn } from "@/lib/utils"
 import { resolveTodoIdPrefix } from "@/lib/todo-id"
@@ -79,20 +80,11 @@ export default function SettingsPage() {
   // Model/capability registry — drives the model + effort dropdowns (no hardcoded lists).
   const { data: modelRegistry, isError: registryError } = useModelRegistry()
   // The default-engine select must never render blank because the registry
-  // request is still in flight: keep the configured value visible and name the
-  // unknown state, rather than passing an empty options list (#122).
-  const engineOptions = () => {
-    const entries = Object.values(modelRegistry?.engines ?? {})
-    if (entries.length) {
-      return entries.map((e) => ({ value: e.name, label: e.name.charAt(0).toUpperCase() + e.name.slice(1), disabled: !e.available }))
-    }
-    const current = config.engines?.default ?? "claude"
-    return [{
-      value: current,
-      label: `${current.charAt(0).toUpperCase() + current.slice(1)} — ${registryError ? "engine registry unavailable" : "loading engines…"}`,
-      disabled: false,
-    }]
-  }
+  // request is still in flight or the config names an engine it does not
+  // report: keep the configured value visible and name the unknown state
+  // rather than passing an empty options list (#122).
+  const engineOptions = () =>
+    engineSelectOptions(modelRegistry, config.engines?.default ?? "claude", { error: registryError })
   const modelOptions = (engine: string, fallback: Array<{ value: string; label: string }>) => {
     const models = modelRegistry?.engines?.[engine]?.models ?? []
     return models.length ? models.map((m) => ({ value: m.id, label: m.label })) : fallback

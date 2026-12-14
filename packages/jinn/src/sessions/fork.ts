@@ -13,6 +13,7 @@ import * as pty from "node-pty";
 import { v4 as uuidv4 } from "uuid";
 import { logger } from "../shared/logger.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { findCodexSessionFile } from "../engines/codex-rollout.js";
 import type { InteractiveClaudeEngine } from "../engines/claude-interactive.js";
 import { HermesRpc } from "../engines/hermes-jsonrpc.js";
@@ -135,7 +136,8 @@ async function forkClaudeSessionInteractive(
   env.CLAUDE_CODE_NO_FLICKER = "1";
 
   logger.info(`Interactive fork: spawning ${bin} ${args.join(" ")}`);
-  const proc = pty.spawn(bin, args, {
+  const launch = spawnablePtyCommand(bin, args);
+  const proc = pty.spawn(launch.command, launch.args, {
     name: "xterm-256color",
     cols: 120,
     rows: 40,
