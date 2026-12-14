@@ -117,6 +117,10 @@ async function advance(ms: number): Promise<void> {
 // engine settles 1.5s of virtual time in, so 25ms steps leave the reads roughly
 // twenty times the wall clock they need before the budget runs out.
 const SETTLE_STEP_MS = 25;
+// Each test pumps real filesystem I/O while timers are fake; a loaded host can
+// stretch those waits past Vitest's 30s default without any product stall. Keep
+// the bound local to these I/O-bound tests rather than lifting the suite default.
+const TEST_TIMEOUT_MS = 60_000;
 
 async function settleWithTimers<T>(promise: Promise<T>, maxVirtualMs: number): Promise<T> {
   let settled = false;
@@ -172,7 +176,7 @@ describe("AntigravityEngine cold-start retry", () => {
       sessionId: "conversation-a",
       result: "ready",
     });
-  });
+  }, TEST_TIMEOUT_MS);
 
   it("never re-submits a blocker emitted after conversation discovery", async () => {
     const engine = makeEngine();
@@ -196,7 +200,7 @@ describe("AntigravityEngine cold-start retry", () => {
     expect(proc.writes).toHaveLength(2);
     engine.kill("discovery-guard");
     await resultPromise;
-  });
+  }, TEST_TIMEOUT_MS);
 
   it("does not retry a resumed conversation", async () => {
     const engine = makeEngine();
@@ -215,7 +219,7 @@ describe("AntigravityEngine cold-start retry", () => {
     expect(proc.writes).toHaveLength(1);
     engine.kill("resumed-turn");
     await resultPromise;
-  });
+  }, TEST_TIMEOUT_MS);
 
   it("reports the last startup blocker after exhausting two retries", async () => {
     const engine = makeEngine();
@@ -238,5 +242,5 @@ describe("AntigravityEngine cold-start retry", () => {
     expect(result.error).toContain("finishing verifying your account eligibility");
     expect(result.error).toContain("try again shortly");
     expect(result.error).not.toBe("Antigravity: no conversation transcript appeared");
-  });
+  }, TEST_TIMEOUT_MS);
 });

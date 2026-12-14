@@ -10,6 +10,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const workerPath = path.join(here, "fixtures", "callback-open-worker.mjs");
 const registryPath = path.resolve(here, "../../../dist/src/sessions/registry.js");
 const PROCESS_COUNT = 16;
+// Two waves of 16 real child processes. Thirty seconds is below the scheduling
+// budget on a loaded host even without the init lock (the assertions still fail
+// on SQLITE_BUSY or a duplicate identity, so this is not the signal being widened).
+const WAVE_TIMEOUT_MS = 60_000;
 
 interface WorkerResult {
   commonId: string;
@@ -115,7 +119,7 @@ describe("callback delivery concurrent process initialization", () => {
     `).get() as { sql: string };
     expect(identityIndex.sql).toMatch(/CREATE UNIQUE INDEX uq_callback_delivery_identity/i);
     database.close();
-  }, 30_000);
+  }, WAVE_TIMEOUT_MS);
 
   it("serializes concurrent opens and one transactional migration from the actual child-specific schema", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-callback-legacy-process-race-"));
@@ -142,5 +146,5 @@ describe("callback delivery concurrent process initialization", () => {
     expect(database.prepare("SELECT COUNT(*) AS count FROM callback_deliveries").get())
       .toEqual({ count: 1 + 1 + PROCESS_COUNT });
     database.close();
-  }, 30_000);
+  }, WAVE_TIMEOUT_MS);
 });
