@@ -74,7 +74,7 @@ async function resolveSelection(
   input: SpawnSessionInput,
   employeeName: string | null,
 ): Promise<SpawnSelection> {
-  let employeeDefaults: { engine: string; model: string; effortLevel?: string; employee?: string } | undefined;
+  let employeeDefaults: { engine: string; model?: string; effortLevel?: string; employee?: string } | undefined;
   if (employeeName) {
     const { orgRegistry } = await import("./org-registry.js");
     const emp = orgRegistry(config).get(employeeName);
@@ -85,7 +85,7 @@ async function resolveSelection(
     // GRS-017f: carry the employee slug so an unregistered configured
     // model produces the same actionable, employee-named error the
     // delegation route surfaces (not a cryptic bare-engine string).
-    employeeDefaults = { engine: emp.engine, model: emp.model, employee: employeeName };
+    employeeDefaults = { engine: emp.engine, ...(emp.model ? { model: emp.model } : {}), employee: employeeName };
     if (emp.effortLevel) employeeDefaults.effortLevel = emp.effortLevel;
   }
   const selection = validateNewSessionSelection(config, {
