@@ -22,6 +22,12 @@ const usesLegacyWorkflowStore = fs.existsSync(legacyDefinitionStore)
 const sharedDbModule = path.join(packageRoot, "dist", "src", "shared", "db.js")
 const sha256File = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
 
+// stdout is this probe's JSON channel: one document, nothing before it. Any
+// logger line emitted while seeding or querying would prefix the JSON and make
+// the caller's parse fail, so turn the console writer off for the whole run.
+const { configureLogger } = await load("shared/logger.js")
+configureLogger({ stdout: false, file: false })
+
 const sessions = await load("sessions/registry.js")
 const cron = await load("cron/jobs.js")
 const org = await load("gateway/org.js")
