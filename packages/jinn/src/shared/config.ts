@@ -1,10 +1,17 @@
 import fs from "node:fs";
-import path from "node:path";
 import yaml from "js-yaml";
 import { CONFIG_PATH } from "./paths.js";
 import { applyLegacyFallbackMigration, validateEngineFallbackChains, validateEngineFallbackModelMaps } from "./engine-fallback.js";
 import type { JinnConfig } from "./types.js";
 import { todoRecoveryProblems } from "./todo-recovery-config.js";
+import { validateExecution } from "./config-execution.js";
+import { validateSessionTurnLimits } from "./config-turns.js";
+import { applyGatewayEnvOverrides, withoutGatewayEnvValues } from "./config-gateway.js";
+
+export { DEFAULT_MAX_CONCURRENT_TURNS, DEFAULT_MAX_CONCURRENT_TURNS_PER_EMPLOYEE, DEFAULT_TURN_TIMEOUT_MS, resolveTurnLimits } from "./config-turns.js";
+export type { TurnLimits } from "./config-turns.js";
+export { gatewayEnvOverrides, applyGatewayEnvOverrides, gatewayFileBinding, withoutGatewayEnvValues } from "./config-gateway.js";
+export type { GatewayBinding } from "./config-gateway.js";
 
 type ClaudeEngineConfig = JinnConfig["engines"]["claude"];
 
@@ -85,33 +92,15 @@ export function validateConfigShape(config: unknown): string[] {
   }
 
   problems.push(...validateRealtime(c.realtime));
-  problems.push(...validateSandbox(c.sandbox));
+  problems.push(...validateSessionTurnLimits(c.sessions));
+  // The old `sandbox` block selected a bubblewrap-only mode. Ignoring it would
+  // silently run a configured-sandboxed instance unsandboxed; require the new
+  // `execution` block instead.
+  if (c.sandbox !== undefined) {
+    problems.push("sandbox is no longer supported; replace it with an execution block (see docs/execution-sandbox.md)");
+  }
+  problems.push(...validateExecution(c.execution));
 
-  return problems;
-}
-
-/** Shape-check the sandbox block. A bad mode or relative path must fail at boot,
- *  not at the first turn, when the error would look like an engine failure. */
-function validateSandbox(sandbox: unknown): string[] {
-  if (sandbox === undefined) return [];
-  if (typeof sandbox !== "object" || sandbox === null || Array.isArray(sandbox)) {
-    return ["sandbox must be a mapping"];
-  }
-  const s = sandbox as Record<string, unknown>;
-  const problems: string[] = [];
-  if (s.mode !== undefined && s.mode !== "off" && s.mode !== "bubblewrap") {
-    problems.push('sandbox.mode must be "off" or "bubblewrap"');
-  }
-  if (s.network !== undefined && typeof s.network !== "boolean") {
-    problems.push("sandbox.network must be a boolean");
-  }
-  for (const key of ["writablePaths", "readOnlyPaths"] as const) {
-    const value = s[key];
-    if (value === undefined) continue;
-    if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !path.isAbsolute(entry))) {
-      problems.push(`sandbox.${key} must be an array of absolute paths`);
-    }
-  }
   return problems;
 }
 
@@ -199,93 +188,6 @@ export function loadConfig(): JinnConfig {
   return config;
 }
 
-/** The gateway keys JINN_HOST/JINN_PORT may name. */
-export interface GatewayBinding {
-  host?: string;
-  port?: number;
-}
-
-// Warn once per bad value: gatewayEnvOverrides() is reached from loadConfig(), which
-// polling paths call repeatedly (waitForPortFree every 200ms, reloadConfig on every
-// write), so one typo otherwise floods the boot log.
-const warnedPortValues = new Set<string>();
-
-/**
- * The binding the environment names. A container has to bind 0.0.0.0 — its own loopback is
- * not the published port — but that is a fact about this process, not a choice the user
- * recorded, and config.yaml outlives it on a volume. saveConfigAtomic keeps it out.
- */
-export function gatewayEnvOverrides(env: NodeJS.ProcessEnv = process.env): GatewayBinding {
-  const overrides: GatewayBinding = {};
-
-  const host = env.JINN_HOST?.trim();
-  if (host) overrides.host = host;
-
-  const rawPort = env.JINN_PORT?.trim();
-  if (rawPort) {
-    const port = Number(rawPort);
-    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
-      overrides.port = port;
-    } else if (!warnedPortValues.has(rawPort)) {
-      warnedPortValues.add(rawPort);
-      console.warn(`Ignoring JINN_PORT=${JSON.stringify(rawPort)}: not a valid port number.`);
-    }
-  }
-
-  return overrides;
-}
-
-/** Resolve the environment's binding onto a loaded config, in place. */
-export function applyGatewayEnvOverrides(config: JinnConfig, env: NodeJS.ProcessEnv = process.env): void {
-  const overrides = gatewayEnvOverrides(env);
-  if (Object.keys(overrides).length === 0) return;
-  config.gateway = { ...config.gateway, ...overrides };
-}
-
-/** The binding config.yaml itself records, ignoring the environment. Only well-typed
- *  values are returned, so a hand-broken file cannot be written back verbatim. */
-export function gatewayFileBinding(configPath = CONFIG_PATH): GatewayBinding {
-  try {
-    const parsed = yaml.load(fs.readFileSync(configPath, "utf-8")) as { gateway?: unknown } | null;
-    const gateway = parsed?.gateway;
-    if (!gateway || typeof gateway !== "object" || Array.isArray(gateway)) return {};
-    const { host, port } = gateway as { host?: unknown; port?: unknown };
-    return {
-      ...(typeof host === "string" && host.trim() ? { host } : {}),
-      ...(typeof port === "number" && Number.isInteger(port) ? { port } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Replace any gateway value that came from JINN_HOST/JINN_PORT with what config.yaml
- * holds, so no writer can persist this process's binding. A value that differs from the
- * environment's is a deliberate edit and is left alone.
- */
-export function withoutGatewayEnvValues<T>(
-  config: T,
-  opts: { env?: NodeJS.ProcessEnv; file?: GatewayBinding } = {},
-): T {
-  if (!config || typeof config !== "object" || Array.isArray(config)) return config;
-  const current = (config as { gateway?: unknown }).gateway;
-  if (!current || typeof current !== "object" || Array.isArray(current)) return config;
-
-  const overrides = gatewayEnvOverrides(opts.env);
-  const keys = (Object.keys(overrides) as (keyof GatewayBinding)[])
-    .filter((key) => (current as Record<string, unknown>)[key] === overrides[key]);
-  if (keys.length === 0) return config;
-
-  const onFile = opts.file ?? gatewayFileBinding();
-  const gateway = { ...(current as Record<string, unknown>) };
-  for (const key of keys) {
-    if (onFile[key] === undefined) delete gateway[key];
-    else gateway[key] = onFile[key];
-  }
-  return { ...config, gateway };
-}
-
 /**
  * The top-level keys a config write may carry. A key `JinnConfig` declares but this
  * omits cannot be saved back, so alignment is the compiler's job: `Record<keyof
@@ -295,7 +197,7 @@ const CONFIG_TOP_LEVEL_KEY_SET: Record<keyof JinnConfig, true> = {
   jinn: true, gateway: true, engines: true, models: true, connectors: true,
   logging: true, mcp: true, plugins: true, budgets: true, sessions: true,
   cron: true, notifications: true, workflows: true, portal: true, context: true,
-  stt: true, talk: true, realtime: true, sandbox: true,
+  stt: true, talk: true, realtime: true, execution: true,
 };
 export const CONFIG_TOP_LEVEL_KEYS = Object.keys(CONFIG_TOP_LEVEL_KEY_SET);
 

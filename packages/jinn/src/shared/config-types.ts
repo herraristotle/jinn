@@ -5,6 +5,7 @@
  * unaffected.
  */
 import type { EngineName } from "./models.js";
+import type { ExecutionConfig } from "./execution/types.js";
 import type { RealtimeConfig, SttConfig, TalkConfig } from "./voice.js";
 import type {
   ConnectorInstance,
@@ -31,25 +32,21 @@ export interface PortalConfig {
   setupComplete?: boolean;
 }
 
-export interface SandboxConfig {
-  /** `off` (default) leaves engine processes on the host. `bubblewrap` runs them
-   *  in a local filesystem sandbox: the workspace and engine state directories
-   *  are writable, the rest of the host is read-only, and the user's home is
-   *  replaced by a tmpfs before those paths are bound back in. Linux-only. */
-  mode?: "off" | "bubblewrap";
-  /** Extra absolute paths to expose read-write. Engine state paths (.claude,
-   *  .codex, .omp, …) are always included when present. */
-  writablePaths?: string[];
-  /** Extra absolute paths to expose read-only. */
-  readOnlyPaths?: string[];
-  /** Share the host network (default true). The engines need it to reach model
-   *  APIs and the loopback gateway; `false` is only useful for offline work. */
-  network?: boolean;
-}
+export type {
+  BubblewrapConfig,
+  DockerConfig,
+  ExecutionConfig,
+  ExecutionTargetName,
+  JinnMcpRuntime,
+  NetworkConfig,
+  SshConfig,
+  WorkspaceConfig,
+  WorkspaceStaging,
+} from "./execution/types.js";
 
 export interface JinnConfig {
   jinn?: { version?: string };
-  sandbox?: SandboxConfig;
+  execution?: ExecutionConfig;
   gateway: {
     port: number;
     host: string;
@@ -157,6 +154,21 @@ export interface JinnConfig {
      *  the gateway refuses and tells the sender to escalate. Default 12; clamped
      *  to [1, 64] (still a runaway-loop bound, never unbounded). */
     lateralMaxHops?: number;
+    /** How many engine turns may run at once across the whole gateway.
+     *  Default 16, clamped to [1, 256]. A turn beyond the limit waits in its
+     *  session queue instead of spawning another CLI: per-session
+     *  serialization alone bounds nothing globally, so without this an org of
+     *  many employees can overrun the host. */
+    maxConcurrentTurns?: number;
+    /** How many of those turns may belong to one employee. Default 4, clamped
+     *  to [1, 64]. Parallel sessions per employee stay allowed; this only
+     *  bounds how far a single employee can fan out. */
+    maxConcurrentTurnsPerEmployee?: number;
+    /** Hard wall-clock ceiling for one turn in ms. Default 12h (43200000),
+     *  clamped to [1, 30 days]. A turn that outlives it has its process tree
+     *  killed and is settled as an error, so a wedged CLI cannot pin its
+     *  session queue for days. */
+    turnTimeoutMs?: number;
     /** What to do when Claude hits a usage/rate limit. Default: "wait" (no automatic engine switch). Set to "fallback" to opt in to switching to Codex while Claude resets. */
     rateLimitStrategy?: "wait" | "fallback";
     /** Engine to use when rateLimitStrategy="fallback". Default: "codex" */

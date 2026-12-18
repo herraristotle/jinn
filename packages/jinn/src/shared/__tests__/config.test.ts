@@ -247,14 +247,18 @@ describe("validateConfigShape — engine fallback chains", () => {
     })).toEqual([]);
   });
 
-  it("accepts a complete sandbox block and refuses values it cannot enforce", () => {
+  it("accepts a complete execution block and refuses values it cannot enforce", () => {
     expect(validateConfigShape({
       engines: { claude: {} },
-      sandbox: { mode: "bubblewrap", network: false, writablePaths: ["/srv/work"], readOnlyPaths: ["/srv/ref"] },
+      execution: {
+        target: "bubblewrap",
+        network: { mode: "deny" },
+        bubblewrap: { writablePaths: ["/srv/work"], readOnlyPaths: ["/srv/ref"] },
+      },
     })).toEqual([]);
-    expect(validateConfigShape({ engines: { claude: {} }, sandbox: { mode: "docker" } }))
-      .toEqual(['sandbox.mode must be "off" or "bubblewrap"']);
-    expect(validateConfigShape({ engines: { claude: {} }, sandbox: { writablePaths: ["relative"] } }))
-      .toEqual(["sandbox.writablePaths must be an array of absolute paths"]);
+    expect(validateConfigShape({ engines: { claude: {} }, execution: { target: "firecracker" } }))
+      .toEqual(['execution.target must be one of "local", "bubblewrap", "docker", "ssh"']);
+    expect(validateConfigShape({ engines: { claude: {} }, execution: { bubblewrap: { writablePaths: ["relative"] } } }))
+      .toEqual(["execution.bubblewrap.writablePaths must be an array of absolute paths"]);
   });
 });
