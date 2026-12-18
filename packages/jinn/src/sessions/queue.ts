@@ -1,7 +1,28 @@
+import { DEFAULT_MAX_CONCURRENT_TURNS, DEFAULT_MAX_CONCURRENT_TURNS_PER_EMPLOYEE } from "../shared/config.js";
 import { getQueueItem, markQueueItemRunning, markQueueItemCompleted } from "./registry.js";
+
+/** Turn admission bounds, resolved from `sessions.*` in config.yaml. */
+export interface SessionQueueLimits {
+  /** Gateway-wide ceiling on simultaneously running turns. */
+  maxConcurrent: number;
+  /** Ceiling on simultaneously running turns owned by one employee. */
+  maxConcurrentPerEmployee: number;
+}
 
 export class SessionQueue {
   private queues = new Map<string, Promise<void>>();
+  /** Turn admission: per-session serialization alone bounds nothing globally,
+   *  so without these two ceilings an org of many employees can spawn an
+   *  unbounded number of CLI processes at once. A turn waits here instead. */
+  private readonly limits: SessionQueueLimits;
+  private activeTurns = 0;
+  private activeByEmployee = new Map<string, number>();
+  /** Resolvers for turns waiting on a slot, woken whenever one is released
+   *  (or admission closes) so they can re-check. */
+  private slotWaiters: Array<() => void> = [];
+  /** Shutdown has begun: no new turn may be claimed. Pending queue rows stay
+   *  pending so the next boot's recovery sweep owns them. */
+  private admissionClosed = false;
   /** Track which sessions are currently running */
   private running = new Set<string>();
   /** Track how many tasks exist per session key, including the active one. */
@@ -17,6 +38,71 @@ export class SessionQueue {
   private pauseWaiters = new Map<string, Array<() => void>>();
   /** Queue rows this process has already taken responsibility for. */
   private inFlightItems = new Set<string>();
+
+  constructor(limits?: Partial<SessionQueueLimits>) {
+    this.limits = {
+      maxConcurrent: limits?.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_TURNS,
+      maxConcurrentPerEmployee:
+        limits?.maxConcurrentPerEmployee ?? DEFAULT_MAX_CONCURRENT_TURNS_PER_EMPLOYEE,
+    };
+  }
+
+  /**
+   * Stop admitting new turns. Called at shutdown before the kill sweep: a task
+   * that has not claimed its queue row yet leaves the row `pending`, so the
+   * next boot's recovery sweep re-dispatches it instead of finding a turn that
+   * never ran. Tasks that already claimed a row run to a settled state.
+   */
+  closeAdmission(): void {
+    this.admissionClosed = true;
+  }
+
+  /**
+   * Take a turn slot if both ceilings have room, or fail without blocking.
+   * The two checks are one step so a waiter never holds a global slot while
+   * starved of an employee slot — partial holds could deadlock the ceiling.
+   */
+  private tryAcquireTurnSlot(employee?: string): boolean {
+    if (this.activeTurns >= this.limits.maxConcurrent) return false;
+    if (employee && (this.activeByEmployee.get(employee) ?? 0) >= this.limits.maxConcurrentPerEmployee) {
+      return false;
+    }
+    this.activeTurns += 1;
+    if (employee) {
+      this.activeByEmployee.set(employee, (this.activeByEmployee.get(employee) ?? 0) + 1);
+    }
+    return true;
+  }
+
+  private releaseTurnSlot(employee?: string): void {
+    this.activeTurns -= 1;
+    if (employee) {
+      const used = (this.activeByEmployee.get(employee) ?? 1) - 1;
+      if (used <= 0) this.activeByEmployee.delete(employee);
+      else this.activeByEmployee.set(employee, used);
+    }
+    this.wakeSlotWaiters();
+  }
+
+  private wakeSlotWaiters(): void {
+    const waiters = this.slotWaiters;
+    if (waiters.length === 0) return;
+    this.slotWaiters = [];
+    for (const wake of waiters) wake();
+  }
+
+  /**
+   * Block until a slot is free for this turn. Returns false when the session
+   * was cancelled while waiting — the task must then not run. Waiting happens
+   * inside the per-session chain, so a session only ever has one task here.
+   */
+  private async waitTurnSlot(sessionKey: string, employee?: string): Promise<boolean> {
+    while (!this.cancelled.has(sessionKey)) {
+      if (this.tryAcquireTurnSlot(employee)) return true;
+      await new Promise<void>(resolve => this.slotWaiters.push(resolve));
+    }
+    return false;
+  }
 
   /**
    * Check if a session is currently running.
@@ -57,6 +143,9 @@ export class SessionQueue {
     this.pending.delete(sessionKey);
     this.callbackDrainHeld.delete(sessionKey);
     this.wakePauseWaiters(sessionKey);
+    // A cancelled session may be parked in waitTurnSlot; without this wake it
+    // would sit there until an unrelated turn releases a slot.
+    this.wakeSlotWaiters();
   }
 
   /**
@@ -118,37 +207,74 @@ export class SessionQueue {
   }
 
   /**
+   * Take ownership of a queue row for this task. Returns false when the row is
+   * not claimable (gone, already taken, or raced by another claim) — the task
+   * must then not run it.
+   */
+  private claimQueueItemRow(queueItemId: string, claimed: boolean): boolean {
+    const item = getQueueItem(queueItemId);
+    if (!item) return false;
+    if (claimed) return item.status === "running";
+    return item.status === "pending" && markQueueItemRunning(queueItemId);
+  }
+
+  /**
+   * Settle a finished task's bookkeeping: release the turn slot, settle the
+   * queue row, clear the running/pending markers. Split out of enqueue's
+   * `finally` so that branch stays one call — the row must be marked done even
+   * when the task threw, or the UI badge never drains.
+   */
+  private settleTask(
+    sessionKey: string,
+    queueItemId: string | undefined,
+    queueItemStarted: boolean,
+    slotHeld: boolean,
+    employee: string | undefined,
+  ): void {
+    if (slotHeld) this.releaseTurnSlot(employee);
+    if (queueItemId) {
+      if (queueItemStarted) markQueueItemCompleted(queueItemId);
+      this.inFlightItems.delete(queueItemId);
+    }
+    this.running.delete(sessionKey);
+    this.decrementPending(sessionKey);
+  }
+
+  /**
    * Enqueue a task for a session. Tasks are serialized per session key.
    */
-  async enqueue(sessionKey: string, fn: () => Promise<void>, queueItemId?: string, claimed = false): Promise<void> {
+  async enqueue(
+    sessionKey: string,
+    fn: () => Promise<void>,
+    queueItemId?: string,
+    claimed = false,
+    employee?: string,
+  ): Promise<void> {
     if (queueItemId) this.inFlightItems.add(queueItemId);
     this.pending.set(sessionKey, (this.pending.get(sessionKey) || 0) + 1);
     const prev = this.queues.get(sessionKey) || Promise.resolve();
     const runTask = async () => {
       this.running.add(sessionKey);
       let queueItemStarted = false;
+      let slotHeld = false;
       try {
         // Wait while paused — blocks until resumeQueue() wakes us (no polling)
         await this.waitUntilRunnable(sessionKey, queueItemId);
+        // Admission closed (shutdown): claim nothing. The row stays `pending`
+        // so the next boot's recovery sweep owns it, instead of flipping it to
+        // a completed turn that never ran.
+        if (this.admissionClosed) return;
         if (queueItemId) {
-          const item = getQueueItem(queueItemId);
-          if (!item || (claimed ? item.status !== "running"
-            : item.status !== "pending" || !markQueueItemRunning(queueItemId))) return;
+          if (!this.claimQueueItemRow(queueItemId, claimed)) return;
           queueItemStarted = true;
         }
         if (!this.cancelled.has(sessionKey)) {
-          await fn();
+          slotHeld = await this.waitTurnSlot(sessionKey, employee);
+          if (slotHeld) await fn();
         }
       } finally {
-        // Mark the DB row done in finally so an errored/cancelled task can't
-        // leave the item stuck as 'running' (getQueueItems returns 'running'
-        // rows, so a stuck row would keep the UI badge from draining).
-        if (queueItemId) {
-          if (queueItemStarted) markQueueItemCompleted(queueItemId);
-          this.inFlightItems.delete(queueItemId);
-        }
-        this.running.delete(sessionKey);
-        this.decrementPending(sessionKey);
+        // In finally so an errored/cancelled task still settles (see settleTask).
+        this.settleTask(sessionKey, queueItemId, queueItemStarted, slotHeld, employee);
       }
     };
     const next = prev.then(runTask, runTask);

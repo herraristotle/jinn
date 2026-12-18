@@ -10,6 +10,7 @@ import { JINN_HOME } from "../shared/paths.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { cleanupPiJinnMcpExtension, piJinnSessionEnv, writePiJinnMcpExtension, type PiMcpExtensionHandle } from "./pi-mcp.js";
 import { extractActivityReceiptId } from "../shared/activity-receipts.js";
+import { engineSkillArgs } from "../shared/skill-commands.js";
 
 interface LiveProcess {
   proc: ChildProcess;
@@ -21,13 +22,11 @@ interface LiveProcess {
   settled: boolean;
   resolve: (res: EngineResult) => void;
   sessionIdOut: string;
-  hardTimeout?: NodeJS.Timeout;
   agentEndExitTimer?: NodeJS.Timeout;
   mcpExtension?: PiMcpExtensionHandle;
 }
 
 const STDERR_MAX = 10 * 1024; // 10KB rolling window for error reporting
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 const AGENT_END_EXIT_GRACE_MS = 5000;
 
 /**
@@ -141,6 +140,7 @@ export class PiEngine implements InterruptibleEngine {
     }
     args.push("--session-id", piSessionId, "--session-dir", sessionDir);
     if (mcpExtension.attached) args.push("--extension", mcpExtension.extensionPath);
+    args.push(...engineSkillArgs(opts.skillMount));
     if (opts.cliFlags?.length) args.push(...opts.cliFlags);
     // The prompt goes over stdin, never argv: pi reads any dash-leading token as an
     // option ("Unknown option: -") and has no `--` separator to escape it, so a
@@ -191,17 +191,6 @@ export class PiEngine implements InterruptibleEngine {
         mcpExtension,
       };
       this.liveProcesses.set(trackingId, live);
-      live.hardTimeout = setTimeout(() => {
-        const l = this.liveProcesses.get(trackingId);
-        if (!l || l.settled) return;
-        l.terminationReason = "Pi turn timed out";
-        logger.warn(`Pi turn timed out for session ${trackingId}; terminating process`);
-        this.signalProcess(l.proc, "SIGTERM");
-        setTimeout(() => {
-          if (l.proc.exitCode === null) this.signalProcess(l.proc, "SIGKILL");
-        }, 2000).unref?.();
-      }, TURN_TIMEOUT_MS);
-      live.hardTimeout.unref?.();
 
       const onStream = opts.onStream || null;
 
@@ -355,9 +344,7 @@ export class PiEngine implements InterruptibleEngine {
   }
 
   private clearTimers(live: LiveProcess): void {
-    if (live.hardTimeout) clearTimeout(live.hardTimeout);
-    if (live.agentEndExitTimer) clearTimeout(live.agentEndExitTimer);
-    live.hardTimeout = undefined;
+    clearTimeout(live.agentEndExitTimer);
     live.agentEndExitTimer = undefined;
   }
 

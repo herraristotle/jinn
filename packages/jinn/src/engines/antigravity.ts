@@ -4,6 +4,7 @@ import type { InterruptibleEngine, EngineRunOpts, EngineResult } from "../shared
 import { logger } from "../shared/logger.js";
 import { JINN_HOME } from "../shared/paths.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { PtyLifecycleManager, processExitInterruption, type PtyExit, type PtyHandle } from "./pty-lifecycle.js";
 import { PtyStreamManager, createPtyHandle, setCapped } from "./pty-stream.js";
@@ -44,7 +45,6 @@ import {
  * spawn so the interactive "trust this folder?" gate never blocks us.
  */
 
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 const TURN_FINAL_QUIET_MS = 1200;      // terminal text/no-tool row: finish promptly
 const TURN_QUIET_DONE_MS = 6000;       // fallback: wait longer around tool/ambiguous rows
 const TAIL_POLL_MS = 200;
@@ -73,7 +73,6 @@ interface ActiveTurn {
   tailer?: TranscriptTailer;
   convWatch?: { stop: () => void };
   doneTimer?: NodeJS.Timeout;
-  hardTimeout?: NodeJS.Timeout;
   startupSubmit?: { stop: () => void };
   /** The PTY serving this turn. A stale PTY's onExit (after a kill->respawn race)
    *  must NOT interrupt the active turn unless it owns this exact proc. */
@@ -130,7 +129,6 @@ export class AntigravityEngine implements InterruptibleEngine, PtyViewEngine {
 
     const cleanup = () => {
       if (turn.doneTimer) clearTimeout(turn.doneTimer);
-      if (turn.hardTimeout) clearTimeout(turn.hardTimeout);
       turn.tailer?.stop();
       turn.convWatch?.stop();
       turn.startupSubmit?.stop();
@@ -197,20 +195,6 @@ export class AntigravityEngine implements InterruptibleEngine, PtyViewEngine {
     };
 
     this.active.set(jinnSessionId, turn);
-
-    turn.hardTimeout = setTimeout(
-      () => {
-        finish({
-          sessionId: convId ?? opts.resumeSessionId ?? "",
-          result: latestAnswer ?? "",
-          error: "Antigravity turn timed out",
-          contextTokens: lastContextEstimate || undefined,
-        });
-        this.lifecycle.releaseSession(jinnSessionId);
-      },
-      TURN_TIMEOUT_MS,
-    );
-    turn.hardTimeout.unref?.();
 
     if (convId) {
       attachTail(convId);
@@ -337,7 +321,8 @@ export class AntigravityEngine implements InterruptibleEngine, PtyViewEngine {
     logger.info(`AntigravityEngine spawning ${bin} (resume: ${resumeConvId || "none"}, geom: ${geom ? `${geom.cols}×${geom.rows}` : "default"})`);
     let proc: pty.IPty;
     try {
-      proc = pty.spawn(bin, args, {
+      const launch = spawnablePtyCommand(bin, args);
+      proc = pty.spawn(launch.command, launch.args, {
         name: "xterm-256color",
         cols: geom?.cols ?? 120,
         rows: geom?.rows ?? 40,
@@ -486,7 +471,8 @@ export class AntigravityEngine implements InterruptibleEngine, PtyViewEngine {
     const rows = opts.rows ?? this.lastGeom.get(jinnSessionId)?.rows ?? 40;
     if (opts.cols && opts.rows) setCapped(this.lastGeom, jinnSessionId, { cols: opts.cols, rows: opts.rows });
     logger.info(`AntigravityEngine ensureIdleSpawn for session ${jinnSessionId} (resume ${opts.engineSessionId || "none — fresh"}, geom ${cols}×${rows})`);
-    const proc = pty.spawn(bin, args, {
+    const launch = spawnablePtyCommand(bin, args);
+    const proc = pty.spawn(launch.command, launch.args, {
       name: "xterm-256color",
       cols,
       rows,

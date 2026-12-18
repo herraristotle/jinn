@@ -1,4 +1,5 @@
 import { removeCodexSessionHome } from "../engines/codex.js";
+import { removeExecutionStage } from "../shared/execution/workspace-stage.js";
 import { disarmHeartbeatsForSession } from "../heartbeats/store.js";
 
 /**
@@ -9,5 +10,6 @@ import { disarmHeartbeatsForSession } from "../heartbeats/store.js";
  */
 export function cleanUpDeletedSession(sessionId: string): void {
   removeCodexSessionHome(sessionId);
+  removeExecutionStage(sessionId);
   disarmHeartbeatsForSession(sessionId);
 }

@@ -6,6 +6,7 @@ import type { InterruptibleEngine, EngineRunOpts, EngineResult, StreamDelta } fr
 import { logger } from "../shared/logger.js";
 import { JINN_HOME } from "../shared/paths.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { neutralizeForPaste } from "../shared/skill-commands.js";
 import { PtyLifecycleManager, processExitInterruption, type PtyHandle } from "./pty-lifecycle.js";
@@ -23,7 +24,6 @@ import { extractActivityReceiptId } from "../shared/activity-receipts.js";
 import { costOfUsage } from "../shared/model-pricing.js";
 
 const CODEX_SESSIONS_DIR = path.join(os.homedir(), ".codex", "sessions");
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 // FALLBACK ONLY: task_complete (below) is the primary completion signal; this
 // quiet-window debounce settles turns whose transcript misses the marker.
 const DONE_DEBOUNCE_MS = 60_000;
@@ -40,7 +40,6 @@ interface ActiveTurn {
   tailer?: TranscriptTailer;
   discover?: { stop: () => void };
   doneTimer?: NodeJS.Timeout;
-  hardTimeout?: NodeJS.Timeout;
   boundProc?: pty.IPty;
 }
 
@@ -233,7 +232,6 @@ export class CodexInteractiveEngine implements InterruptibleEngine, PtyViewEngin
 
     const cleanup = () => {
       if (turn.doneTimer) clearTimeout(turn.doneTimer);
-      if (turn.hardTimeout) clearTimeout(turn.hardTimeout);
       turn.tailer?.stop();
       turn.discover?.stop();
       this.active.delete(jinnSessionId);
@@ -349,16 +347,6 @@ export class CodexInteractiveEngine implements InterruptibleEngine, PtyViewEngin
     };
 
     this.active.set(jinnSessionId, turn);
-    turn.hardTimeout = setTimeout(() => {
-      finish({
-        sessionId: codexSessionId ?? opts.resumeSessionId ?? "",
-        result: latestAnswer,
-        error: "Codex interactive turn timed out",
-        contextTokens: lastContextTokens,
-      });
-      this.lifecycle.releaseSession(jinnSessionId);
-    }, TURN_TIMEOUT_MS);
-    turn.hardTimeout.unref?.();
 
     let warm = this.lifecycle.getWarm(jinnSessionId);
     if (warm && this.spawnParamsChanged(jinnSessionId, opts)) {
@@ -474,7 +462,8 @@ export class CodexInteractiveEngine implements InterruptibleEngine, PtyViewEngin
     const args = this.buildArgs(opts, prompt, resumeSessionId);
     const geom = this.lastGeom.get(jinnSessionId);
     logger.info(`CodexInteractiveEngine spawning ${bin} (resume: ${resumeSessionId || "none"}, geom: ${geom ? `${geom.cols}x${geom.rows}` : "default"})`);
-    const proc = pty.spawn(bin, args, {
+    const launch = spawnablePtyCommand(bin, args);
+    const proc = pty.spawn(launch.command, launch.args, {
       name: "xterm-256color",
       cols: geom?.cols ?? 120,
       rows: geom?.rows ?? 40,

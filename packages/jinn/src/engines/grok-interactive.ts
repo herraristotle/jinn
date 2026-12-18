@@ -5,6 +5,7 @@ import type { InterruptibleEngine, EngineRunOpts, EngineResult } from "../shared
 import { logger } from "../shared/logger.js";
 import { JINN_HOME } from "../shared/paths.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { neutralizeForPaste } from "../shared/skill-commands.js";
 import { PtyLifecycleManager, processExitInterruption, type PtyHandle } from "./pty-lifecycle.js";
@@ -18,7 +19,6 @@ import {
   type GrokParsedLine,
 } from "./grok.js";
 
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 const DONE_DEBOUNCE_MS = 60_000;
 const TAIL_POLL_MS = 250;
 const DISCOVER_POLL_MS = 200;
@@ -33,7 +33,6 @@ interface ActiveTurn {
   discover?: { stop: () => void };
   tuiOutput?: { dispose: () => void };
   doneTimer?: NodeJS.Timeout;
-  hardTimeout?: NodeJS.Timeout;
   boundProc?: pty.IPty;
 }
 
@@ -178,7 +177,6 @@ export class GrokInteractiveEngine implements InterruptibleEngine, PtyViewEngine
     const cleanup = () => {
       if (promptSubmitTimer) clearTimeout(promptSubmitTimer);
       if (turn.doneTimer) clearTimeout(turn.doneTimer);
-      if (turn.hardTimeout) clearTimeout(turn.hardTimeout);
       turn.tailer?.stop();
       turn.discover?.stop();
       turn.tuiOutput?.dispose();
@@ -279,16 +277,6 @@ export class GrokInteractiveEngine implements InterruptibleEngine, PtyViewEngine
     };
 
     this.active.set(jinnSessionId, turn);
-    turn.hardTimeout = setTimeout(() => {
-      finish({
-        sessionId: grokSessionId ?? opts.resumeSessionId ?? "",
-        result: latestAnswer,
-        error: "Grok interactive turn timed out",
-        contextTokens: lastContextTokens,
-      });
-      this.lifecycle.releaseSession(jinnSessionId);
-    }, TURN_TIMEOUT_MS);
-    turn.hardTimeout.unref?.();
 
     const existingTranscript = grokSessionId ? findGrokTranscriptById(grokSessionId) : undefined;
     if (existingTranscript) {
@@ -371,7 +359,8 @@ export class GrokInteractiveEngine implements InterruptibleEngine, PtyViewEngine
     const args = buildGrokInteractiveArgs(opts, grokSessionId, systemPromptOverride);
     const geom = this.lastGeom.get(jinnSessionId);
     logger.info(`GrokInteractiveEngine spawning ${bin} (session: ${grokSessionId ?? "new"}, geom: ${geom ? `${geom.cols}x${geom.rows}` : "default"})`);
-    const proc = pty.spawn(bin, args, {
+    const launch = spawnablePtyCommand(bin, args);
+    const proc = pty.spawn(launch.command, launch.args, {
       name: "xterm-256color",
       cols: geom?.cols ?? 120,
       rows: geom?.rows ?? 40,

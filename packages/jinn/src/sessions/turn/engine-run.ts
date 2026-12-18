@@ -1,10 +1,10 @@
-import { JINN_HOME } from "../../shared/paths.js";
 import { logger } from "../../shared/logger.js";
 import { selectClaudeModelFallback } from "../../shared/model-fallback.js";
 import { getModelRegistry, refreshClaudeModels } from "../../shared/models.js";
-import { sandboxedEngineBin } from "../../shared/execution-sandbox.js";
+import { prepareExecution } from "../../shared/execution/index.js";
 import type { EngineResult, StreamDelta } from "../../shared/types.js";
 import { getSession, insertMessage, updateSessionForAttempt } from "../registry.js";
+import { resolveEngineSkillMount } from "../../shared/skill-commands.js";
 import { normalizeBlockDeltaForTurn, type PartialStreamWriter } from "../partial-stream.js";
 import { settleTurn } from "./completion.js";
 import type { TurnHeartbeat } from "./heartbeat.js";
@@ -35,35 +35,27 @@ export interface EngineAttemptArgs {
  * the engine actually saw.
  */
 export async function runEngineAttempt(args: EngineAttemptArgs): Promise<EngineAttempt> {
-  const { input, plan, surface, partialStream } = args;
+  const { input, plan, partialStream } = args;
   const sessionId = input.session.id;
   const prepared = plan.prepareContext(args.model);
-  const bin = sandboxedEngineBin(input.config, plan.engineName, plan.engineConfig.bin);
-
-  const result = await plan.engine.run({
-    prompt: plan.promptToRun,
-    resumeSessionId: plan.resumeSessionId,
-    systemPrompt: prepared.systemPrompt,
-    platformContextRefresh: prepared.refresh,
-    cwd: JINN_HOME,
-    bin,
-    model: args.model,
-    effortLevel: plan.effortLevel,
-    cliFlags: input.employee?.cliFlags,
-    mcpConfigPath: plan.mcpConfigPath,
-    resolvedMcp: plan.resolvedMcp,
-    attachments: input.attachments.length ? input.attachments : undefined,
+  const lease = await prepareExecution(input.config.execution, {
+    engineName: plan.engineName,
+    ...(plan.engineConfig.bin ? { engineBin: plan.engineConfig.bin } : {}),
     sessionId,
-    source: plan.runtimeSource,
-    onStream: (delta) => handleStreamDelta(args, delta),
-    onLateRecovery: ({ result: lateText, sessionId: engineSid }) => {
-      void recoverLateTurn({ input, plan, surface, lateText, engineSid, fingerprint: prepared.fingerprint });
-    },
-  }).finally(() => {
+    ...(plan.mcpConfigPath ? { mcpConfigPath: plan.mcpConfigPath } : {}),
+    ...(plan.resolvedMcp ? { resolvedMcp: plan.resolvedMcp } : {}),
+    ...(input.attachments.length ? { attachments: input.attachments } : {}),
+  });
+
+  let result;
+  try {
+    result = await invokeEngine(args, plan, lease, prepared);
+  } finally {
     // Stop any pending debounced text flush so it can't re-insert a partial row
     // after the turn-end cleanup deletes them.
     partialStream.finish();
-  });
+    await settleLease(lease);
+  }
 
   return {
     result,
@@ -71,6 +63,53 @@ export async function runEngineAttempt(args: EngineAttemptArgs): Promise<EngineA
     contextRefresh: prepared.refresh,
     systemPrompt: prepared.systemPrompt,
   };
+}
+
+/** Sync is best-effort: a copy-back failure must not discard the answer the
+ * engine already produced. The next turn retries from the same workspace. */
+async function settleLease(lease: Awaited<ReturnType<typeof prepareExecution>>): Promise<void> {
+  try {
+    await lease.syncBack();
+  } catch (error) {
+    logger.warn(`Execution sync-back failed: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    try {
+      await lease.cleanup();
+    } catch (error) {
+      logger.warn(`Execution cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+function invokeEngine(
+  args: EngineAttemptArgs,
+  plan: EngineAttemptArgs["plan"],
+  lease: Awaited<ReturnType<typeof prepareExecution>>,
+  prepared: ReturnType<TurnPlan["prepareContext"]>,
+): ReturnType<TurnPlan["engine"]["run"]> {
+  const { input } = args;
+  const map = (value: string) => lease.mapText?.(value) ?? value;
+  return plan.engine.run({
+    prompt: map(plan.promptToRun),
+    resumeSessionId: plan.resumeSessionId,
+    systemPrompt: map(prepared.systemPrompt),
+    platformContextRefresh: prepared.refresh && lease.mapText ? lease.mapText(prepared.refresh) : prepared.refresh,
+    cwd: lease.cwd,
+    ...(lease.bin ? { bin: lease.bin } : {}),
+    model: args.model,
+    effortLevel: plan.effortLevel,
+    cliFlags: input.employee?.cliFlags,
+    skillMount: resolveEngineSkillMount(input.employee?.skills),
+    ...(lease.mcpConfigPath ? { mcpConfigPath: lease.mcpConfigPath } : {}),
+    resolvedMcp: lease.resolvedMcp ?? plan.resolvedMcp,
+    attachments: lease.attachments?.length ? lease.attachments : undefined,
+    sessionId: input.session.id,
+    source: plan.runtimeSource,
+    onStream: (delta) => handleStreamDelta(args, delta),
+    onLateRecovery: ({ result: lateText, sessionId: engineSid }) => {
+      void recoverLateTurn({ input, plan, surface: args.surface, lateText, engineSid, fingerprint: prepared.fingerprint });
+    },
+  });
 }
 
 /**

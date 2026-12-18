@@ -1,5 +1,7 @@
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { EngineResult } from "../../shared/types.js";
+import type { EngineResult, EngineSkillMount } from "../../shared/types.js";
+import { SKILLS_DIR } from "../../shared/paths.js";
 import { makeFakeProc, flush, agentEnd, type SpawnCall } from "./support/pi-spawn-harness.js";
 
 const spawnCalls: SpawnCall[] = [];
@@ -14,13 +16,16 @@ vi.mock("node:child_process", () => ({
 
 import { PiEngine } from "../pi.js";
 
-async function startRun(): Promise<{ engine: PiEngine; promise: Promise<EngineResult>; call: SpawnCall }> {
+async function startRun(
+  overrides: { skillMount?: EngineSkillMount } = {},
+): Promise<{ engine: PiEngine; promise: Promise<EngineResult>; call: SpawnCall }> {
   const engine = new PiEngine();
   const promise = engine.run({
     prompt: "hello",
     cwd: "/tmp",
     sessionId: "jinn-pi-1",
     model: "ollama/gemma4:12b",
+    ...overrides,
   });
   await flush();
   const call = spawnCalls[spawnCalls.length - 1]!;
@@ -46,6 +51,15 @@ beforeEach(() => {
 });
 
 describe("PiEngine lifecycle", () => {
+  it("mounts only the employee's selected skills and disables discovery", async () => {
+    const { call, promise } = await startRun({ skillMount: { installed: ["alpha", "beta"], selected: ["beta"] } });
+    expect(call.args).toEqual(expect.arrayContaining(["--no-skills", "--skill", path.join(SKILLS_DIR, "beta")]));
+    expect(call.args).not.toContain(path.join(SKILLS_DIR, "alpha"));
+    call.proc.emitStdout(agentEnd("ok") + "\n");
+    await flush();
+    call.proc.close(0);
+    await promise;
+  });
 
   it("correlates a successful MCP receipt with the native Pi tool id", async () => {
     const deltas: import("../../shared/types.js").StreamDelta[] = [];

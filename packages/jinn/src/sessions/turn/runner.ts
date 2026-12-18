@@ -1,6 +1,7 @@
+import { resolveTurnLimits } from "../../shared/config.js";
 import { logger } from "../../shared/logger.js";
 import { detectRateLimit, isDeadSessionError } from "../../shared/rateLimit.js";
-import type { EngineResult, Session } from "../../shared/types.js";
+import { isInterruptibleEngine, type EngineResult, type Session } from "../../shared/types.js";
 import { completedStreamedBlockIds } from "../../gateway/streamed-blocks.js";
 import {
   deletePartialMessages,
@@ -51,8 +52,17 @@ export async function runTurn(input: TurnInput, surface: TurnSurface): Promise<v
     terminalFields,
   };
 
+  // One deadline for the whole turn: the model-fallback retry runs a second
+  // engine attempt inside runEngineWithModelFallback and must not inherit a
+  // fresh one, or a turn could pin the queue twice over.
+  const watchdog = armTurnWatchdog(run, resolveTurnLimits(input.config).timeoutMs);
+
   try {
-    const { attempt, model } = await runEngineWithModelFallback(run);
+    const { attempt, model } = await Promise.race([
+      runEngineWithModelFallback(run),
+      watchdog.expired,
+    ]);
+    watchdog.clear();
     run.heartbeat.stop();
     await concludeTurn(run, attempt, model);
   } catch (err) {
@@ -60,8 +70,73 @@ export async function runTurn(input: TurnInput, surface: TurnSurface): Promise<v
     logger.error(`Session ${sessionId} error: ${errMsg}`);
     if (claimSettleableSession(run, "error")) await settleThrownTurn(run, errMsg);
   } finally {
+    watchdog.clear();
     run.heartbeat.stop();
   }
+}
+
+/**
+ * Wall-clock ceiling for one turn, armed once the turn is live. A turn whose
+ * engine never emits a terminal event used to pin its session's queue slot for
+ * as long as that engine's own backstop waited; the turn pipeline owns the
+ * queue slot, so it — not each engine — is the authority on how long a turn
+ * may hold one.
+ */
+interface TurnWatchdog {
+  /**
+   * Rejects with the timeout error only after the deadline fired AND the kill
+   * grace ran out with the engine still pending; the runner's catch settles
+   * the turn from there. A turn that resolves first disarms it in `clear()`.
+   */
+  expired: Promise<never>;
+  clear(): void;
+}
+
+/**
+ * How long a killed engine gets to settle its own turn before the pipeline
+ * force-settles it. Sized to outlive the SIGTERM→SIGKILL escalation inside
+ * every interruptible engine's kill() (2s, e.g. omp.ts), so a child that only
+ * dies on SIGKILL still has its close handler a chance to resolve the turn
+ * itself — the pipeline settles only what the engine could not.
+ */
+const KILL_GRACE_MS = 5_000;
+
+function armTurnWatchdog(run: TurnRun, timeoutMs: number): TurnWatchdog {
+  const sessionId = run.input.session.id;
+  // Carried by the kill reason and the force-settle error alike, so the
+  // receipt names the timeout and the knob that sizes it.
+  const timeoutMessage = `Turn timed out after ${timeoutMs}ms (sessions.turnTimeoutMs)`;
+
+  let graceTimer: NodeJS.Timeout | undefined;
+  let giveUp!: (err: Error) => void;
+  // Executor form: the repo's ES2022 lib has no Promise.withResolvers.
+  const expired = new Promise<never>((_, reject) => { giveUp = reject; });
+
+  const deadline = setTimeout(() => {
+    logger.warn(`Session ${sessionId} exceeded its ${timeoutMs}ms turn timeout; killing the engine turn`);
+    const { engine, engineName } = run.plan;
+    if (isInterruptibleEngine(engine)) {
+      engine.kill(sessionId, timeoutMessage);
+    } else {
+      // Nothing to kill: the grace period below still ends the turn, so the
+      // queue slot frees either way.
+      logger.warn(`Session ${sessionId} engine "${engineName}" exposes no kill(); the turn settles when the grace expires`);
+    }
+    graceTimer = setTimeout(() => giveUp(new Error(timeoutMessage)), KILL_GRACE_MS);
+    graceTimer.unref?.();
+  }, timeoutMs);
+  deadline.unref?.();
+
+  return {
+    expired,
+    clear() {
+      clearTimeout(deadline);
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = undefined;
+      }
+    },
+  };
 }
 
 /** Run the engine, retrying once on a model Claude has since withdrawn. */

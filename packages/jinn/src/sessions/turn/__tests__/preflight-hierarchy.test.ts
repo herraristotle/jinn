@@ -16,7 +16,6 @@ const lead: Employee = {
   name: "platform-lead",
   displayName: "Platform Lead",
   department: "platform",
-  rank: "manager",
   engine: "claude",
   model: "opus",
   persona: "You run the platform.",

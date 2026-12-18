@@ -9,7 +9,6 @@ import { mapSessionUpdate, extractPromptText, reduceAgentText, isFinalMessageUpd
 import { buildPromptWithPlatformContext } from "./platform-context.js";
 import { buildAcpMcpServers } from "./hermes-mcp.js";
 
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 const HANDSHAKE_TIMEOUT_MS = 60_000;
 const ALLOW_ALWAYS = { outcome: { outcome: "selected", optionId: "allow_always" } };
 
@@ -212,18 +211,14 @@ export class HermesAcpEngine implements InterruptibleEngine {
     };
     rpc.onNotification(onNote);
 
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    // No deadline of its own: the turn pipeline's watchdog times the whole turn,
+    // and killing this session rejects the pending request — the child's onExit
+    // handler calls rpc.rejectAll, which is what unwinds a hung prompt.
     try {
-      const res = await Promise.race([
-        rpc.request<Record<string, unknown>>("session/prompt", {
-          sessionId: hermesSessionId,
-          prompt: extractPromptText(rawPrompt),
-        }),
-        new Promise<never>((_, rej) => {
-          watchdog = setTimeout(() => rej(new Error("hermes turn timeout")), TURN_TIMEOUT_MS);
-          watchdog.unref?.();
-        }),
-      ]);
+      const res = await rpc.request<Record<string, unknown>>("session/prompt", {
+        sessionId: hermesSessionId,
+        prompt: extractPromptText(rawPrompt),
+      });
 
       const stop = String(res.stopReason ?? res.stop_reason ?? "");
       const error = !resultText
@@ -255,8 +250,6 @@ export class HermesAcpEngine implements InterruptibleEngine {
         contextTokens: lastContext,
         error: resultText ? undefined : msg,
       };
-    } finally {
-      if (watchdog) clearTimeout(watchdog);
     }
   }
 
