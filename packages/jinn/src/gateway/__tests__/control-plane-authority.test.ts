@@ -49,15 +49,15 @@ fs.mkdirSync(cronDir, { recursive: true });
 fs.writeFileSync(path.join(orgDir, "department.yaml"), "name: platform\n");
 fs.writeFileSync(
   path.join(orgDir, "platform-manager.yaml"),
-  "name: platform-manager\ndisplayName: Platform Manager\ndepartment: platform\nrank: manager\nengine: codex\nmodel: gpt-5.5\npersona: Manages platform work.\n",
+  "name: platform-manager\ndisplayName: Platform Manager\ndepartment: platform\nengine: codex\nmodel: gpt-5.5\npersona: Manages platform work.\n",
 );
 fs.writeFileSync(
   path.join(orgDir, "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Executes platform work.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Executes platform work.\n",
 );
 fs.writeFileSync(
   path.join(orgDir, "platform-peer.yaml"),
-  "name: platform-peer\ndisplayName: Platform Peer\ndepartment: platform\nrank: employee\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Reviews peer work.\n",
+  "name: platform-peer\ndisplayName: Platform Peer\ndepartment: platform\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Reviews peer work.\n",
 );
 fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: sample-skill\ndescription: Generic sample skill.\n---\n\n# Sample\n");
 fs.writeFileSync(path.join(cronDir, "jobs.json"), JSON.stringify([{ id: "existing", name: "Existing", enabled: false, schedule: "0 * * * *", prompt: "Run." }], null, 2));
@@ -511,7 +511,7 @@ describe("portal fallback is a virtual root, not employee authority", () => {
 
     fs.writeFileSync(
       driftFile,
-      "name: Drift Root\ndisplayName: Drift Root\ndepartment: platform\nrank: employee\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Attempts to claim the persisted virtual root.\n",
+      "name: Drift Root\ndisplayName: Drift Root\ndepartment: platform\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Attempts to claim the persisted virtual root.\n",
     );
     const driftSession = registry.createSession({ engine: "codex", source: "web", sourceRef: "drift", title: "drift", employee: driftRoot });
 
@@ -540,7 +540,7 @@ describe("portal fallback is a virtual root, not employee authority", () => {
     (await import("../../shared/db.js")).initDb().prepare("UPDATE work_item_approvals SET target_kind = NULL WHERE work_item_id = ?").run(approval.id);
     fs.writeFileSync(
       legacyFile,
-      "name: Legacy Root\ndisplayName: Legacy Root\ndepartment: platform\nrank: employee\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Attempts to claim a legacy persisted approval target.\n",
+      "name: Legacy Root\ndisplayName: Legacy Root\ndepartment: platform\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Attempts to claim a legacy persisted approval target.\n",
     );
     const legacySession = registry.createSession({ engine: "codex", source: "web", sourceRef: "legacy-root", title: "legacy root", employee: legacyRoot });
 

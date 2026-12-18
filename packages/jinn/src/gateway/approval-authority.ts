@@ -2,21 +2,15 @@ import type { IncomingHttpHeaders } from "node:http";
 import { UNIDENTIFIED_TOOL_CALL_ERROR } from "../mcp/identity.js";
 import { verifySessionCapability } from "../mcp/identity.js";
 import { getSession, isPortalAgentSession, listSessionsByWorkItem } from "../sessions/registry.js";
-import { loadConfig } from "../shared/config.js";
-import { logger } from "../shared/logger.js";
 import type { Employee, Session } from "../shared/types.js";
 import type { WorkItem } from "../work-items/store.js";
+import { ceoApprovalRoot, portalApprovalRoot, type ApprovalRootKind } from "./approval-root.js";
 import { isOrgAncestor, resolveOrgHierarchy } from "./org-hierarchy.js";
 import { orgRegistry } from "./org-registry.js";
 import { resolveCallerIdentity } from "./session-comm-guards.js";
 
-export type ApprovalRootKind = "employee" | "virtual";
-
-export interface RootApprovalTarget {
-  name: string;
-  department: string | null;
-  kind: ApprovalRootKind;
-}
+export { resolveRootApprovalTarget } from "./approval-root.js";
+export type { ApprovalRootKind, RootApprovalTarget } from "./approval-root.js";
 
 export interface ApprovalRouteTarget {
   owner: string | null;
@@ -57,42 +51,6 @@ function employeeDepartment(registry: Map<string, Employee>, employee: string | 
   return registry.get(employee)?.department ?? null;
 }
 
-const warnedPortalRootCollisions = new Set<string>();
-
-function configuredPortalName(): string {
-  try {
-    const portalName = loadConfig().portal?.portalName?.trim();
-    if (portalName) return portalName;
-  } catch {
-    // Tests and partially-seeded homes may not have a complete config yet.
-  }
-  return "Jinn";
-}
-
-function portalApprovalRoot(registry: Map<string, Employee>): RootApprovalTarget | null {
-  const configuredName = configuredPortalName();
-  if (!registry.has(configuredName)) return { name: configuredName, department: null, kind: "virtual" };
-
-  if (!warnedPortalRootCollisions.has(configuredName)) {
-    warnedPortalRootCollisions.add(configuredName);
-    logger.warn(`portal.portalName "${configuredName}" collides with an org employee; ignoring it as approval root so employee authority cannot inherit virtual COO authority`);
-  }
-
-  for (const candidate of ["Jinn", "Portal COO", "operator", "COO"]) {
-    if (candidate !== configuredName && !registry.has(candidate)) {
-      return { name: candidate, department: null, kind: "virtual" };
-    }
-  }
-
-  logger.warn("No collision-free virtual approval root name is available; COO-default approval routing is disabled until portal.portalName is distinct from org employees");
-  return null;
-}
-
-function resolveRootApprovalTargetFrom(registry: Map<string, Employee>, hierarchyRoot: string | null): RootApprovalTarget | null {
-  if (hierarchyRoot) return { name: hierarchyRoot, department: registry.get(hierarchyRoot)?.department ?? null, kind: "employee" };
-  return portalApprovalRoot(registry);
-}
-
 /** The session that produced this Todo, read off its provenance.
  *
  *  Exported because quick capture needs the SAME answer this file's authority
@@ -126,7 +84,8 @@ function sourceEmployee(item: WorkItem, registry: Map<string, Employee>): string
 export function resolveApprovalRouteTarget(item: WorkItem): ApprovalRouteTarget {
   const registry = orgRegistry();
   const hierarchy = resolveOrgHierarchy(registry);
-  const rootTarget = resolveRootApprovalTargetFrom(registry, hierarchy.root);
+  const portalRoot = portalApprovalRoot(registry);
+  const rootTarget = ceoApprovalRoot(registry) ?? portalRoot;
   const root = rootTarget?.name ?? null;
   const owner =
     item.assignee && registry.has(item.assignee)
@@ -169,37 +128,40 @@ export function resolveApprovalRouteTarget(item: WorkItem): ApprovalRouteTarget 
   }
 
   if (item.approvalTarget) {
+    const target = item.approvalTarget;
+    const targetIsVirtualRoot = !!portalRoot && target === portalRoot.name;
     return {
       owner: owner ?? null,
-      target: item.approvalTarget,
-      root: item.approvalTarget,
-      rootKind: "virtual",
-      targetDepartment: null,
-      targetIsVirtualRoot: true,
+      target,
+      root,
+      rootKind: rootTarget?.kind ?? null,
+      targetDepartment: targetIsVirtualRoot ? null : employeeDepartment(registry, target),
+      targetIsVirtualRoot,
     };
   }
 
+  // The root is the default target for unowned and top-level work. A root
+  // CEO's own work is therefore also targeted at the root; the owner check in
+  // resolveApprovalDecisionAuthority refuses self-decision, so only the
+  // operator can decide it.
   const derivedTarget = owner ? hierarchy.nodes[owner]?.parentName ?? root : root;
   const explicitTarget =
-    item.approvalTarget && (registry.has(item.approvalTarget) || item.approvalTarget === root)
+    item.approvalTarget &&
+    (registry.has(item.approvalTarget) ||
+      item.approvalTarget === root ||
+      item.approvalTarget === portalRoot?.name)
       ? item.approvalTarget
       : null;
   const target = explicitTarget ?? derivedTarget ?? null;
-  const targetIsVirtualRoot = !!rootTarget && rootTarget.kind === "virtual" && target === rootTarget.name;
+  const targetIsVirtualRoot = !!portalRoot && target === portalRoot.name;
   return {
     owner: owner ?? null,
     target,
     root,
     rootKind: rootTarget?.kind ?? null,
-    targetDepartment: targetIsVirtualRoot ? rootTarget.department : employeeDepartment(registry, target),
+    targetDepartment: targetIsVirtualRoot ? null : employeeDepartment(registry, target),
     targetIsVirtualRoot,
   };
-}
-
-export function resolveRootApprovalTarget(): RootApprovalTarget | null {
-  const registry = orgRegistry();
-  const root = resolveOrgHierarchy(registry).root;
-  return resolveRootApprovalTargetFrom(registry, root);
 }
 
 function callerSession(headers: IncomingHttpHeaders, operatorAuthenticated = false): { ok: true; session: Session } | { ok: false; error: string } | { ok: true; operator: true } {
@@ -226,7 +188,16 @@ export function resolveApprovalDecisionAuthority(
 
   if ("operator" in caller) {
     if (opts.operatorOnly) return { ok: true, authority: { ...route, kind: "operator", actor: "operator" } };
-    const routedToRoot = opts.operatorCanActOnRootTarget === true && !!route.root && route.target === route.root;
+    // The operator may decide a gate routed to the virtual COO or to the
+    // root CEO. Root routing is the operator's shortcut,
+    // not employee authority: the root employee still decides only through
+    // the ordinary routed-target or manager rules below.
+    const routedToRoot =
+      opts.operatorCanActOnRootTarget === true &&
+      !!route.target &&
+      (route.targetIsVirtualRoot ||
+        route.target === route.root ||
+        route.target === resolveOrgHierarchy(orgRegistry()).root);
     if (!routedToRoot && !item.approvalEscalatedAt) {
       return {
         ok: false,
@@ -265,22 +236,17 @@ export function resolveApprovalDecisionAuthority(
   if (!emp) {
     return { ok: false, status: 403, error: `employee "${employee}" is not in the org roster; approval decisions require manager/COO authority` };
   }
-  if (route.owner && employee === route.owner && !(employee === route.root && route.rootKind === "employee")) {
+  if (route.owner && employee === route.owner) {
     return { ok: false, status: 403, error: `employee "${employee}" owns Todo ${item.id} and cannot decide its own approval` };
   }
   if (route.target && employee === route.target && !route.targetIsVirtualRoot) {
     return { ok: true, authority: { ...route, kind: "employee", employee, actor: employee } };
   }
-  if (emp.rank === "manager" || emp.rank === "executive") {
-    const hierarchy = resolveOrgHierarchy(registry);
-    if (route.owner && isOrgAncestor(hierarchy, employee, route.owner)) {
-      return { ok: true, authority: { ...route, kind: "employee", employee, actor: employee } };
-    }
-  }
-  if (route.root && route.rootKind === "employee" && employee === route.root) {
-    return { ok: true, authority: { ...route, kind: "employee", employee, actor: employee } };
-  }
-  if (item.approvalEscalatedAt && emp.rank === "executive") {
+  const hierarchy = resolveOrgHierarchy(registry);
+  // Structural authority: anyone with a direct report outranks their subtree.
+  // Title and rank-like labels grant nothing.
+  const manager = (hierarchy.nodes[employee]?.directReports.length ?? 0) > 0;
+  if (manager && route.owner && isOrgAncestor(hierarchy, employee, route.owner)) {
     return { ok: true, authority: { ...route, kind: "employee", employee, actor: employee } };
   }
   return {

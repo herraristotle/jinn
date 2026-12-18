@@ -19,8 +19,8 @@ const baseOpts = {
 const minimalEmployee: Employee = {
   name: "content-lead",
   displayName: "Content Lead",
+  title: "Managing Editor",
   department: "content",
-  rank: "manager",
   engine: "claude",
   model: "opus",
   persona: "You lead the content team.",
@@ -66,7 +66,7 @@ describe("buildContext — employee mode", () => {
     expect(out).toContain("You lead the content team.");
     // The employee section carries the role block, not the COO "manual" anchor.
     expect(out).toContain("**Department**: content");
-    expect(out).toContain("**Rank**: manager");
+    expect(out).toContain("**Title**: Managing Editor");
     // The COO-only anchor wording must NOT appear for an employee.
     expect(out).not.toContain("COO of the user's AI organization");
   });
@@ -166,14 +166,12 @@ describe("buildContext — Jinn MCP usage directive", () => {
     name: "ops-director",
     displayName: "Ops Director",
     department: "operations",
-    rank: "manager",
   };
   const qa: Employee = {
     ...minimalEmployee,
     name: "qa-engineer",
     displayName: "QA Engineer",
     department: "quality",
-    rank: "senior",
     engine: "codex",
     model: "gpt-5.5",
   };
@@ -182,7 +180,6 @@ describe("buildContext — Jinn MCP usage directive", () => {
     name: "junior-qa",
     displayName: "Junior QA",
     department: "quality",
-    rank: "employee",
   };
   const hierarchy = {
     root: "ops-director",
@@ -335,13 +332,13 @@ describe("buildContext — onboarding block appears when portal.setupComplete is
 });
 
 describe("buildContext — compact org roster", () => {
-  const emp = (name: string, rank: Employee["rank"], persona: string): Employee => ({
-    name, displayName: name, department: "eng", rank, engine: "claude", model: "opus", persona,
+  const emp = (name: string, title: string, persona: string): Employee => ({
+    name, displayName: name, department: "eng", title, engine: "claude", model: "opus", persona,
   });
   const hierarchy = {
     nodes: {
-      lead: { employee: emp("lead", "manager", "You are the engineering lead.\nSecret persona preview text"), parentName: null, directReports: ["dev"], depth: 0, chain: [] },
-      dev: { employee: emp("dev", "employee", "You are an implementation specialist.\nAnother secret persona"), parentName: "lead", directReports: [], depth: 1, chain: ["lead"] },
+      lead: { employee: emp("lead", "Engineering Lead", "You are the engineering lead.\nSecret persona preview text"), parentName: null, directReports: ["dev"], depth: 0, chain: [] },
+      dev: { employee: emp("dev", "Engineer", "You are an implementation specialist.\nAnother secret persona"), parentName: "lead", directReports: [], depth: 1, chain: ["lead"] },
     },
     sorted: ["lead", "dev"],
   } as any;
@@ -349,7 +346,8 @@ describe("buildContext — compact org roster", () => {
   it("lists the compact first-line role but NOT the rest of each persona", () => {
     const out = buildContext({ ...baseOpts, hierarchy });
     expect(out).toContain("## Organization (2 employee(s))");
-    expect(out).toContain("- **lead** (lead) — eng, manager");
+    expect(out).toContain("- **lead** (lead) — eng, Engineering Lead");
+    expect(out).toContain("- **dev** (dev) — eng, Engineer");
     expect(out).toContain("`lead` — engineering lead · eng · claude");
     expect(out).not.toContain("Secret persona preview");
     expect(out).not.toContain("Another secret persona");
@@ -364,7 +362,7 @@ describe("buildContext — compact org roster", () => {
 });
 
 describe("buildContext — audience scoping", () => {
-  const worker: Employee = { ...minimalEmployee, name: "writer", displayName: "Writer", rank: "employee" };
+  const worker: Employee = { ...minimalEmployee, name: "writer", displayName: "Writer",};
   const hierarchy = {
     nodes: {
       "content-lead": { employee: minimalEmployee, parentName: null, directReports: ["writer"], depth: 0, chain: [] },
@@ -416,17 +414,17 @@ describe("buildContext — audience scoping", () => {
   });
 
   it("senior WITHOUT reports gets no delegation mini-ref", () => {
-    const senior: Employee = { ...minimalEmployee, name: "analyst", displayName: "Analyst", rank: "senior" };
+    const senior: Employee = { ...minimalEmployee, name: "analyst", displayName: "Analyst",};
     const out = buildContext({ ...baseOpts, employee: senior, hierarchy });
     expect(out).not.toContain("Delegate to another employee");
   });
 
   it("senior WITH direct reports gets the delegation mini-ref", () => {
-    const seniorLead: Employee = { ...minimalEmployee, name: "ventures-lead", displayName: "Ventures Lead", rank: "senior" };
+    const seniorLead: Employee = { ...minimalEmployee, name: "ventures-lead", displayName: "Ventures Lead",};
     const h = {
       nodes: {
         "ventures-lead": { employee: seniorLead, parentName: null, directReports: ["scout"], depth: 0, chain: [] },
-        scout: { employee: { ...minimalEmployee, name: "scout", displayName: "Scout", rank: "employee" }, parentName: "ventures-lead", directReports: [], depth: 1, chain: ["ventures-lead"] },
+        scout: { employee: { ...minimalEmployee, name: "scout", displayName: "Scout",}, parentName: "ventures-lead", directReports: [], depth: 1, chain: ["ventures-lead"] },
       },
       sorted: ["ventures-lead", "scout"],
     } as any;
@@ -448,14 +446,18 @@ describe("buildContext — scoped working roster", () => {
     name,
     displayName: options.displayName ?? name,
     department: options.department ?? "platform",
-    rank: options.rank ?? "employee",
+    ...(options.title === undefined ? {} : { title: options.title }),
     engine: options.engine ?? "codex",
     model: options.model ?? "test-model",
     persona: `You are the ${options.role}.\nHidden operating procedure for ${name}.`,
     reportsTo: options.reportsTo,
   });
 
-  const hierarchy = (employees: Employee[], parents: Record<string, string | null>): OrgHierarchy => {
+  const hierarchy = (
+    employees: Employee[],
+    parents: Record<string, string | null>,
+    root: string | null = null,
+  ): OrgHierarchy => {
     const nodes: OrgHierarchy["nodes"] = {};
     for (const member of employees) {
       const parentName = parents[member.name] ?? null;
@@ -470,7 +472,7 @@ describe("buildContext — scoped working roster", () => {
     for (const [name, node] of Object.entries(nodes)) {
       if (node.parentName && nodes[node.parentName]) nodes[node.parentName].directReports.push(name);
     }
-    return { root: null, nodes, sorted: employees.map((member) => member.name), warnings: [] };
+    return { root, nodes, sorted: employees.map((member) => member.name), warnings: [] };
   };
 
   const workingRoster = (context: string): string => {
@@ -485,7 +487,6 @@ describe("buildContext — scoped working roster", () => {
     const roots = Array.from({ length: 18 }, (_, index) => employee(`lane-${index + 1}`, {
       role: `routing lead for lane ${index + 1}`,
       department: `department-${index + 1}`,
-      rank: "manager",
       engine: index % 2 === 0 ? "codex" : "claude",
     }));
     const nested = employee("nested-specialist", { role: "deep specialist", reportsTo: "lane-1" });
@@ -508,10 +509,49 @@ describe("buildContext — scoped working roster", () => {
     expect(roster).toContain("get_employee");
   });
 
+  it("gives the org root the top-level view and orders report-holders first", () => {
+    const chair = employee("company-chair", { role: "company coordination", title: "Chair", department: "company" });
+    const lead = employee("platform-lead", { role: "platform delivery", reportsTo: "company-chair" });
+    const ic = employee("platform-ic", { role: "gateway engineering", reportsTo: "platform-lead" });
+    const plain = employee("independent-root", {
+      role: "independent research",
+      title: "Manager",
+      department: "research",
+    });
+    const org = hierarchy([chair, lead, ic, plain], {
+      "company-chair": null,
+      "platform-lead": "company-chair",
+      "platform-ic": "platform-lead",
+      "independent-root": null,
+    }, "company-chair");
+
+    const rootRoster = workingRoster(buildContext({
+      ...baseOpts,
+      employee: chair,
+      hierarchy: org,
+      jinnMcpAttached: true,
+    }));
+
+    expect(rootRoster).toContain("Top-level employees:");
+    expect(rootRoster).toContain("`platform-lead`");
+    expect(rootRoster.indexOf("`platform-lead`")).toBeLessThan(rootRoster.indexOf("`independent-root`"));
+    expect(rootRoster).not.toContain("Your manager:");
+    expect(rootRoster).not.toContain("company-chair");
+    expect(rootRoster).not.toContain("platform-ic");
+
+    const leadRoster = workingRoster(buildContext({
+      ...baseOpts,
+      employee: lead,
+      hierarchy: org,
+      jinnMcpAttached: true,
+    }));
+    expect(leadRoster).toContain("Your manager:");
+    expect(leadRoster).toContain("`company-chair`");
+  });
+
   it("recommends org MCP tools only when the Jinn MCP is attached", () => {
     const lead = employee("platform-lead", {
       role: "platform delivery",
-      rank: "manager",
     });
     const org = hierarchy([lead], { "platform-lead": null });
 
@@ -531,9 +571,9 @@ describe("buildContext — scoped working roster", () => {
   });
 
   it("gives a report-holder its manager, direct reports, and same-manager peers only", () => {
-    const chief = employee("company-chief", { role: "company coordination", rank: "executive", department: "company" });
-    const lead = employee("platform-lead", { role: "platform delivery", rank: "senior", reportsTo: "company-chief" });
-    const peer = employee("design-lead", { role: "product design", rank: "manager", department: "design", reportsTo: "company-chief" });
+    const chief = employee("company-chief", { role: "company coordination",department: "company" });
+    const lead = employee("platform-lead", { role: "platform delivery",reportsTo: "company-chief" });
+    const peer = employee("design-lead", { role: "product design",department: "design", reportsTo: "company-chief" });
     const peerIc = employee("operations-peer", { role: "operational planning", department: "operations", reportsTo: "company-chief" });
     const developer = employee("platform-developer", { role: "gateway engineering", reportsTo: "platform-lead" });
     const qa = employee("platform-qa", { role: "release verification", department: "quality", reportsTo: "platform-lead" });
@@ -566,12 +606,12 @@ describe("buildContext — scoped working roster", () => {
   });
 
   it("gives an IC its manager and same-manager siblings without the wider org", () => {
-    const chief = employee("company-chief", { role: "company coordination", rank: "executive", department: "company" });
-    const lead = employee("platform-lead", { role: "platform delivery", rank: "manager", reportsTo: "company-chief" });
+    const chief = employee("company-chief", { role: "company coordination",department: "company" });
+    const lead = employee("platform-lead", { role: "platform delivery",reportsTo: "company-chief" });
     const developer = employee("platform-developer", { role: "gateway engineering", reportsTo: "platform-lead" });
     const qa = employee("platform-qa", { role: "release verification", department: "quality", reportsTo: "platform-lead" });
     const operator = employee("runtime-operator", { role: "runtime operations", reportsTo: "platform-lead" });
-    const peerLead = employee("design-lead", { role: "product design", rank: "manager", department: "design", reportsTo: "company-chief" });
+    const peerLead = employee("design-lead", { role: "product design",department: "design", reportsTo: "company-chief" });
     const org = hierarchy([chief, lead, developer, qa, operator, peerLead], {
       "company-chief": null,
       "platform-lead": "company-chief",
@@ -597,7 +637,6 @@ describe("buildContext — scoped working roster", () => {
     const roots = Array.from({ length: 30 }, (_, index) => employee(`root-${index + 1}`, {
       role: `routing lane ${index + 1}`,
       department: `department-${index + 1}`,
-      rank: "manager",
     }));
     const cooOrg = hierarchy(roots, Object.fromEntries(roots.map((root) => [root.name, null])));
     const cooRoster = workingRoster(buildContext({ ...baseOpts, hierarchy: cooOrg, jinnMcpAttached: true }));
@@ -607,7 +646,7 @@ describe("buildContext — scoped working roster", () => {
     expect(cooRoster).toContain("+10 more");
     expect(Math.ceil(cooRoster.length / 4)).toBeLessThan(600);
 
-    const manager = employee("manager", { role: "team leadership", rank: "manager" });
+    const manager = employee("manager", { role: "team leadership",});
     const siblings = Array.from({ length: 20 }, (_, index) => employee(`sibling-${index + 1}`, {
       role: `specialist ${index + 1}`,
       reportsTo: "manager",
@@ -624,84 +663,6 @@ describe("buildContext — scoped working roster", () => {
     expect(icRows).toHaveLength(9); // manager + eight siblings
     expect(icRoster).toContain("+12 more");
     expect(Math.ceil(icRoster.length / 4)).toBeLessThan(300);
-  });
-});
-
-describe("buildContext — maxChars trimming", () => {
-  it("strictly bounds an oversized employee context to configured maxChars", () => {
-    const cap = 1200;
-    const config = {
-      gateway: { host: "127.0.0.1", port: 7777 },
-      engines: { default: "claude", claude: { model: "opus" } },
-      context: { maxChars: cap },
-    } as unknown as JinnConfig;
-    const oversizedEmployee: Employee = {
-      ...minimalEmployee,
-      name: "oversized-employee",
-      displayName: "Oversized Employee",
-      rank: "employee",
-      reportsTo: "safety-manager",
-      persona: [
-        "You own a high-volume content pipeline.",
-        "You coordinate approval workflows across the publishing team.",
-        "SAFETY: Never publish externally without manager approval.",
-        "DO NOT expose credentials in generated content.",
-        "Detailed operating procedure. ".repeat(1000),
-      ].join("\n"),
-    };
-    const manager: Employee = {
-      ...minimalEmployee,
-      name: "safety-manager",
-      displayName: "Safety Manager",
-      persona: "You manage safety-sensitive publishing.",
-    };
-    const hierarchy: OrgHierarchy = {
-      root: null,
-      sorted: [manager.name, oversizedEmployee.name],
-      warnings: [],
-      nodes: {
-        [manager.name]: {
-          employee: manager,
-          parentName: null,
-          directReports: [oversizedEmployee.name],
-          depth: 0,
-          chain: [manager.name],
-        },
-        [oversizedEmployee.name]: {
-          employee: oversizedEmployee,
-          parentName: manager.name,
-          directReports: [],
-          depth: 1,
-          chain: [manager.name, oversizedEmployee.name],
-        },
-      },
-    };
-    const out = buildContext({
-      ...baseOpts,
-      config,
-      employee: oversizedEmployee,
-      hierarchy,
-      connectors: ["slack"],
-      jinnMcpAttached: true,
-    });
-    expect(out.length).toBeLessThanOrEqual(cap);
-    expect(out).toContain("# You are Oversized Employee");
-    expect(out).toContain("## Current session");
-    expect(out).toContain("## Company Identity");
-    expect(out).toContain("## Working roster (scoped orientation; not exhaustive)");
-    expect(out).toContain("Safety Manager");
-    expect(out).toContain("Use the attached Jinn MCP");
-    expect(out).toContain("SAFETY: Never publish externally without manager approval.");
-    expect(out).toContain("DO NOT expose credentials in generated content.");
-    expect(out).not.toContain("You coordinate approval workflows");
-  });
-
-  it("does not trim when output is under the default cap", () => {
-    const out = buildContext({ ...baseOpts });
-    expect(out.length).toBeLessThan(100_000);
-    // Essential sections present and intact.
-    expect(out).toContain("# You are Jinn");
-    expect(out).toContain("## Current session");
   });
 });
 

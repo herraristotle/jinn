@@ -39,7 +39,7 @@ process.env.JINN_HOME = home;
 vi.setConfig({ testTimeout: SETTLE_TEST_TIMEOUT_MS });
 
 const employee: Employee = {
-  name: "writer", displayName: "Writer", department: "content", rank: "employee",
+  name: "writer", displayName: "Writer", department: "content",
   engine: "claude", model: "opus", effortLevel: "high", persona: "Write the requested output.",
 };
 const config = {

@@ -1,4 +1,4 @@
-import { resolveApprovalRouteTarget, resolveRootApprovalTarget } from "./approval-authority.js";
+import { resolveApprovalRouteTarget } from "./approval-authority.js";
 import { isOrgAncestor, resolveOrgHierarchy } from "./org-hierarchy.js";
 import { orgRegistry } from "./org-registry.js";
 import type { WorkItemCaller } from "./work-item-arming.js";
@@ -22,19 +22,21 @@ export function ownsWorkItem(session: Session, item: WorkItem, linked: Session[]
   return item.source === 'session' && !!item.sourceRef?.startsWith(`session:${session.id}:`);
 }
 
-/** The three ways an employee has standing over a Todo: the org root has it
- *  everywhere, the routed owner has it on its own, and a manager or executive
- *  has it over anyone below them in the tree. */
-function hasStandingOverWorkItem(roster: Map<string, Employee>, employee: Employee, employeeName: string, item: WorkItem): boolean {
-  const root = resolveRootApprovalTarget();
-  if (root?.kind === 'employee' && root.name === employeeName) return true;
+/** The two ways an employee has standing over a Todo: the routed owner has it
+ *  on its own, and anyone with a direct report has it over the subtree below
+ *  them. Authority is structural — the employee's title grants nothing, and a
+ *  root has no special standing. */
+function hasStandingOverWorkItem(roster: Map<string, Employee>, employeeName: string, item: WorkItem): boolean {
   const owner = resolveApprovalRouteTarget(item).owner;
   if (owner === employeeName) return true;
-  if (!owner || (employee.rank !== 'manager' && employee.rank !== 'executive')) return false;
-  return isOrgAncestor(resolveOrgHierarchy(roster), employeeName, owner);
+  if (!owner) return false;
+  const hierarchy = resolveOrgHierarchy(roster);
+  const node = hierarchy.nodes[employeeName];
+  if (!node || node.directReports.length === 0) return false;
+  return isOrgAncestor(hierarchy, employeeName, owner);
 }
 
-export function authorizeWorkItemOwnerManagerOrRoot(
+export function authorizeWorkItemOwnerOrManager(
   caller: WorkItemCaller,
   item: WorkItem,
   action: string,
@@ -53,11 +55,11 @@ export function authorizeWorkItemOwnerManagerOrRoot(
   if (!employee) {
     return { ok: false, status: 403, error: `employee "${employeeName}" is not in the org roster and cannot ${action} Todo ${item.id}` };
   }
-  if (hasStandingOverWorkItem(roster, employee, employeeName, item)) return { ok: true };
+  if (hasStandingOverWorkItem(roster, employeeName, item)) return { ok: true };
   return {
     ok: false,
     status: 403,
-    error: `employee "${employeeName}" does not own Todo ${item.id} and is not its authorized manager/root; cannot ${action}`,
+    error: `employee "${employeeName}" does not own Todo ${item.id} and is not its authorized manager; cannot ${action}`,
   };
 }
 

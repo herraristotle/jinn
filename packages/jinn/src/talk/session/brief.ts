@@ -27,9 +27,6 @@ export const TALK_BRIEF_BUDGET_CHARS = 3000;
  *  has to be fixed-size for the roster ladder's arithmetic to hold. */
 const COMPANY_NAME_CHARS = 60;
 
-/** Leaders before the rest, so a truncated department still names who runs it. */
-const RANK_ORDER: readonly string[] = ["executive", "manager", "senior", "employee"];
-
 /**
  * How much of the org survived the budget. `empty` is an instance with no
  * employees at all, which is a real state on a fresh install rather than a
@@ -56,7 +53,7 @@ const BLOCKS = [
   "The blocks the company is built from:",
   "- Todo — one tracked outcome, and the company's live work ledger. It has an owner, a status and a history, and it is done once.",
   "- Workflow — a reusable procedure: the saved HOW for work that repeats. It is not a Todo. Running one creates Todos of its own; the Workflow itself is never finished.",
-  "- Employee — a persona with a department, a rank and a manager. Work is delegated to employees, who run as sessions.",
+  "- Employee — a persona with a department, a title and a manager. Work is delegated to employees, who run as sessions.",
   "- Chat — one conversation with an employee.",
   "- Note — durable Markdown knowledge the company keeps.",
   "- Experiment — a bet under measurement: hypothesis, baseline, metrics, verdict.",
@@ -78,16 +75,17 @@ function identity(config: Pick<JinnConfig, "portal">): string {
 
 interface Department {
   name: string;
-  /** Leaders first, then alphabetical. */
+  /** Shallowest first, then alphabetical. */
   members: Employee[];
 }
 
-function byRankThenName(a: Employee, b: Employee): number {
-  const rankGap = RANK_ORDER.indexOf(a.rank) - RANK_ORDER.indexOf(b.rank);
-  return rankGap === 0 ? a.name.localeCompare(b.name) : rankGap;
+function byDepthThenName(a: Employee, b: Employee, hierarchy: OrgHierarchy | undefined): number {
+  if (!hierarchy) return a.name.localeCompare(b.name);
+  const depthGap = (hierarchy.nodes[a.name]?.depth ?? 0) - (hierarchy.nodes[b.name]?.depth ?? 0);
+  return depthGap === 0 ? a.name.localeCompare(b.name) : depthGap;
 }
 
-function departmentsOf(registry: Map<string, Employee>): Department[] {
+function departmentsOf(registry: Map<string, Employee>, hierarchy?: OrgHierarchy): Department[] {
   const grouped = new Map<string, Employee[]>();
   for (const employee of registry.values()) {
     const members = grouped.get(employee.department);
@@ -95,7 +93,10 @@ function departmentsOf(registry: Map<string, Employee>): Department[] {
     else grouped.set(employee.department, [employee]);
   }
   return [...grouped.entries()]
-    .map(([name, members]) => ({ name, members: [...members].sort(byRankThenName) }))
+    .map(([name, members]) => ({
+      name,
+      members: [...members].sort((a, b) => byDepthThenName(a, b, hierarchy)),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -116,18 +117,21 @@ function fullRoster(departments: Department[], hierarchy: OrgHierarchy, total: n
     for (const member of department.members) {
       const parent = hierarchy.nodes[member.name]?.parentName;
       const reports = parent ? `, reports to ${parent}` : "";
-      lines.push(`  ${member.displayName} (${member.name}) — ${member.rank}${reports}`);
+      const title = member.title ? ` — ${member.title}` : "";
+      lines.push(`  ${member.displayName} (${member.name})${title}${reports}`);
     }
   }
   return lines.join("\n");
 }
 
 /** One row per department: headcount, and the names of whoever leads it. The
- *  rank-and-file are the first thing a large org can afford to lose. */
-function summaryRoster(departments: Department[], total: number): string {
+ *  front line is the first thing a large org can afford to lose. */
+function summaryRoster(departments: Department[], hierarchy: OrgHierarchy, total: number): string {
   const lines = [heading(total, departments.length)];
   for (const department of departments) {
-    const leaders = department.members.filter((member) => member.rank !== "employee");
+    const leaders = department.members.filter(
+      (member) => member.name === hierarchy.root || (hierarchy.nodes[member.name]?.directReports.length ?? 0) > 0,
+    );
     const named = leaders.length === 0 ? "" : ` — ${leaders.map((member) => member.name).join(", ")}`;
     lines.push(`  ${department.name} (${department.members.length})${named}`);
   }
@@ -169,16 +173,17 @@ export function buildStandingBrief(
   const doctrine = [POSTURE, WHAT_JINN_IS, BLOCKS, identity(config)].join("\n\n");
   if (registry.size === 0) return { text: doctrine, rosterLevel: "empty" };
 
-  const departments = departmentsOf(registry);
+  const hierarchy = resolveOrgHierarchy(registry);
+  const departments = departmentsOf(registry, hierarchy);
   const room = TALK_BRIEF_BUDGET_CHARS - doctrine.length - "\n\n".length;
   const withRoster = (roster: string, rosterLevel: RosterLevel): StandingBrief => ({
     text: `${doctrine}\n\n${roster}`,
     rosterLevel,
   });
 
-  const full = fullRoster(departments, resolveOrgHierarchy(registry), registry.size);
+  const full = fullRoster(departments, hierarchy, registry.size);
   if (full.length <= room) return withRoster(full, "full");
-  const summary = summaryRoster(departments, registry.size);
+  const summary = summaryRoster(departments, hierarchy, registry.size);
   if (summary.length <= room) return withRoster(summary, "summary");
   return withRoster(countsRoster(departments, registry.size, room), "counts");
 }

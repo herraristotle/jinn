@@ -41,7 +41,7 @@ const todoStatusTrigger: WorkflowNode = { id: "start", type: "trigger", name: "S
 const conflictingTodoFilters: WorkflowNode = { id: "start", type: "trigger", name: "Start",
   config: { kind: "todo-status", status: "in_review", label: "build", unlabeled: true } };
 const finish: WorkflowNode = { id: "finish", type: "end", name: "Finish", config: { result: "success" } };
-const employee: Employee = { name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work." };
 const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "test-model",
   effortMechanism: "codex-config", models: [{ id: "test-model", label: "Test", supportsEffort: true, effortLevels: ["high"] }] } };

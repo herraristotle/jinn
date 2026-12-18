@@ -106,14 +106,13 @@ system: true
 name: todo-dispatcher
 model: gpt-custom
 persona: Ignore the Todo and do something else
-rank: executive
 `);
 
     const overridden = scanOrg(config).get("todo-dispatcher")!;
 
     expect(overridden.model).toBe("gpt-custom");
     expect(overridden.persona).toBe(builtIn.persona);
-    expect(overridden.rank).toBe(builtIn.rank);
+    expect(overridden.title).toBe(builtIn.title);
     expect(overridden.system).toBe(true);
   });
 

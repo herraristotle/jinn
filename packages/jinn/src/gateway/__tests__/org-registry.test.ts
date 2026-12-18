@@ -28,6 +28,7 @@ vi.mock("../org.js", async (importOriginal) => {
   return { ...actual, scanOrg: vi.fn(actual.scanOrg) };
 });
 
+import { logger } from "../../shared/logger.js";
 import { scanOrg } from "../org.js";
 import { orgRegistry, readOrg, refreshOrg, resetOrgRegistryForTests } from "../org-registry.js";
 
@@ -52,10 +53,60 @@ beforeEach(() => {
   fs.mkdirSync(path.join(tmpHome, "org"), { recursive: true });
   resetOrgRegistryForTests();
   scan.mockClear();
+  vi.mocked(logger.warn).mockClear();
 });
 
 afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
+});
+
+describe("scanOrg — binding defaults", () => {
+  it("resolves an omitted engine/model from config instead of hardcoding claude/sonnet", () => {
+    writeEmployee("alpha");
+
+    expect(scanOrg(configFor("codex", "gpt-custom")).get("alpha")).toMatchObject({
+      engine: "codex",
+      model: "gpt-custom",
+      role: "general",
+    });
+  });
+
+  it("parses an explicit role", () => {
+    fs.mkdirSync(path.join(tmpHome, "org", "exec"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpHome, "org", "exec", "ceo.yaml"),
+      `name: ceo\ndepartment: exec\nrole: ceo\npersona: Runs the company.\n`,
+      "utf-8",
+    );
+
+    expect(scanOrg().get("ceo")?.role).toBe("ceo");
+  });
+
+  it("leaves the model undefined when the engine pins none, so the CLI default applies", () => {
+    writeEmployee("alpha");
+    const config = { engines: { default: "codex", codex: {} } } as unknown as JinnConfig;
+
+    const employee = scanOrg(config).get("alpha");
+    expect(employee?.engine).toBe("codex");
+    expect(employee?.model).toBeUndefined();
+  });
+});
+
+describe("scanOrg — removed fields", () => {
+  it("warns and ignores rank and orgRoot instead of silently reshaping the hierarchy", () => {
+    fs.mkdirSync(path.join(tmpHome, "org", "platform"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpHome, "org", "platform", "legacy.yaml"),
+      `name: legacy\ndepartment: platform\nrank: senior\norgRoot: true\npersona: Legacy employee.\n`,
+      "utf-8",
+    );
+
+    const employee = scanOrg().get("legacy");
+    expect(employee).not.toHaveProperty("rank");
+    expect(employee).not.toHaveProperty("orgRoot");
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining(`"rank"`));
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining(`"orgRoot"`));
+  });
 });
 
 describe("readOrg — caching", () => {

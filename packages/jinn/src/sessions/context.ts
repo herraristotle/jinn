@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Employee, JinnConfig, OrgHierarchy, OrgNode } from "../shared/types.js";
 import { JINN_HOME, ORG_DIR, CRON_JOBS, DOCS_DIR } from "../shared/paths.js";
+import { installedSkillNames } from "../shared/skill-commands.js";
 import { gatewayBaseUrl } from "../gateway/gateway-info.js";
+import { Tier, trimContext } from "./context-trim.js";
 import {
   buildRosterUnavailableSection,
   buildScopedRosterSection,
@@ -30,14 +32,7 @@ import {
 
 const DEFAULT_MAX_CONTEXT_CHARS = 100_000;
 
-// ── Tier enum for progressive trimming ────────────────────────
-const enum Tier {
-  ESSENTIAL = 0,
-  STANDARD = 1,
-  OPTIONAL = 2,
-}
-
-interface Section {
+export interface Section {
   tier: Tier;
   marker: string; // leading text used to identify the section in trimContext
   content: string;
@@ -429,14 +424,35 @@ ${languageInstruction}
 ## Your role
 - **Name**: ${employee.name}
 - **Display name**: ${employee.displayName}
-- **Department**: ${employee.department}
-- **Rank**: ${employee.rank}
+${employee.title ? `- **Title**: ${employee.title}\n` : ""}- **Department**: ${employee.department}
 - **Engine**: ${employee.engine}
-- **Model**: ${employee.model}
-${chainOfCommand}
+${employee.model ? `- **Model**: ${employee.model}\n` : ""}${chainOfCommand}
+${employee.skills ? renderEmployeeSkills(employee.skills) : ""}
 ${systemContext}`;
 }
 
+/** The employee's selected playbooks, filtered to what is actually installed.
+ *  Unset selects every installed skill (the engine discovers them natively);
+ *  an explicit list narrows the prompt and, on engines that hide skills
+ *  natively, the engine's discovery to those directories. */
+function renderEmployeeSkills(skills: string[]): string {
+  const installed = installedSkillNames();
+  const selected = skills.filter((name) => installed.has(name));
+  const missing = skills.filter((name) => !installed.has(name));
+  const lines = ["## Skills"];
+  if (selected.length === 0) {
+    lines.push(
+      skills.length === 0
+        ? "No skills are selected for this employee."
+        : "None of the selected skills are installed; continue without them and report the missing playbooks.",
+    );
+  } else {
+    lines.push("Read and follow these skills before you start:");
+    for (const name of selected) lines.push(`- skills/${name}/SKILL.md`);
+  }
+  if (missing.length > 0) lines.push(`Missing (not installed): ${missing.join(", ")}`);
+  return `${lines.join("\n")}\n`;
+}
 function buildEmployeeIdentitySummary(
   employee: Employee,
   node?: OrgNode,
@@ -460,7 +476,7 @@ function buildEmployeeIdentitySummary(
 
   return [
     `# You are ${employee.displayName}`,
-    `Employee: ${employee.name}, ${employee.department}, ${employee.rank}`,
+    `Employee: ${employee.name}, ${employee.department}${employee.title ? `, ${employee.title}` : ""}`,
     roleLine,
     ...prohibitionLines,
     node?.parentName
@@ -515,7 +531,7 @@ function buildChainOfCommand(
   if (node.parentName) {
     const parent = hierarchy.nodes[node.parentName];
     if (parent) {
-      lines.push(`- **Your manager**: ${parent.employee.displayName} (\`${node.parentName}\`, ${parent.employee.rank})`);
+      lines.push(`- **Your manager**: ${parent.employee.displayName} (\`${node.parentName}\`${parent.employee.title ? `, ${parent.employee.title}` : ""})`);
     } else {
       lines.push(`- **Your manager**: ${node.parentName}`);
     }
@@ -527,7 +543,7 @@ function buildChainOfCommand(
   if (node.directReports.length > 0) {
     const reports = node.directReports.map((name) => {
       const r = hierarchy.nodes[name];
-      return r ? `${r.employee.displayName} (\`${name}\`, ${r.employee.rank})` : name;
+      return r ? `${r.employee.displayName} (\`${name}\`${r.employee.title ? `, ${r.employee.title}` : ""})` : name;
     });
     lines.push(`- **Your direct reports**: ${reports.join(", ")}`);
   }
@@ -630,7 +646,7 @@ function buildOrgContext(
       }
       const emp = node.employee;
       const indent = "  ".repeat(node.depth);
-      lines.push(`${indent}- **${emp.displayName}** (${name}) — ${emp.department}, ${emp.rank}`);
+      lines.push(`${indent}- **${emp.displayName}** (${name}) — ${emp.department}${emp.title ? `, ${emp.title}` : ""}`);
     }
     if (deepCount > 0) {
       lines.push(`${"  ".repeat(MAX_DEPTH)}- ... and ${deepCount} more at deeper levels`);
@@ -837,8 +853,9 @@ function buildApiReference(
   if (!employee) {
     return `${header}\n${authLine}\nThe full endpoint reference is in CLAUDE.md / AGENTS.md (auto-loaded). Substitute the base URL above.\n${attachmentsLine}`;
   }
-  // Anyone who manages reports needs the delegation endpoints — rank alone undercounts (seniors can have reportsTo'd reports).
-  if (employee.rank === "manager" || employee.rank === "executive" || directReportCount > 0) {
+  // Anyone who manages reports needs the delegation endpoints. Authority is
+  // structural: direct reports, not a rank or title.
+  if (directReportCount > 0) {
     return [
       header,
       authLine,
@@ -852,55 +869,4 @@ function buildApiReference(
     ].join("\n");
   }
   return [header, authLine, attachmentsLine, `Full endpoint table: CLAUDE.md / AGENTS.md.`].join("\n");
-}
-
-/**
- * Progressive trimming by tier. Summaries preserve orientation first, then
- * oversized essentials are compacted before lower tiers are omitted. An exact
- * final bound handles pathological configurations.
- */
-function trimContext(sections: Section[], maxChars: number): string {
-  if (maxChars === 0) return "";
-
-  const parts: Array<string | null> = sections.map(s => s.content);
-  const assemble = (): string => parts.filter((part): part is string => Boolean(part)).join("\n\n");
-  let result = assemble();
-  if (result.length <= maxChars) return result;
-
-  // Preserve orientation with compact summaries before omitting whole tiers.
-  // Oversized personas and voice instructions can dominate the budget. Compact
-  // them before dropping summarized orientation such as the scoped roster.
-  for (let i = sections.length - 1; i >= 0; i--) {
-    if (result.length <= maxChars) break;
-    if (sections[i].tier === Tier.ESSENTIAL && sections[i].summary) {
-      parts[i] = sections[i].summary;
-      result = assemble();
-    }
-  }
-
-  for (const tier of [Tier.OPTIONAL, Tier.STANDARD]) {
-    for (let i = sections.length - 1; i >= 0; i--) {
-      if (result.length <= maxChars) break;
-      if (sections[i].tier === tier && sections[i].summary) {
-        parts[i] = sections[i].summary;
-        result = assemble();
-      }
-    }
-  }
-
-  for (const tier of [Tier.OPTIONAL, Tier.STANDARD]) {
-    for (let i = sections.length - 1; i >= 0; i--) {
-      if (result.length <= maxChars) break;
-      if (sections[i].tier === tier) {
-        parts[i] = null;
-        result = assemble();
-      }
-    }
-  }
-
-  if (result.length <= maxChars) return result;
-
-  const marker = "\n\n[Context truncated to context.maxChars]";
-  if (maxChars <= marker.length) return result.slice(0, maxChars);
-  return `${result.slice(0, maxChars - marker.length).trimEnd()}${marker}`.slice(0, maxChars);
 }

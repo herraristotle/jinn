@@ -1,3 +1,4 @@
+
 export type StreamDeltaType = "text" | "text_snapshot" | "tool_use" | "tool_result" | "status" | "error" | "context" | "block";
 
 export type { CompanyChangedEvent } from "./gateway-events.js";
@@ -9,6 +10,7 @@ export type {
   ExperimentVerdict,
   HydratedExperiment,
 } from "./gateway-events.js";
+import type { ModelInfo } from "./model-registry-types.js";
 
 export type { NoteDocument, NoteFolder, NoteStoreResult, NoteSummary } from "./note-types.js";
 
@@ -154,6 +156,18 @@ export function reportsTurnProgress(engine: Engine): engine is TurnProgressEngin
   return typeof (engine as Partial<TurnProgressEngine>).turnProgress === "function";
 }
 
+/** Per-employee skill visibility for one engine turn.
+ *
+ *  `undefined` means the employee did not narrow its skills: every installed
+ *  directory stays visible and the engine's normal discovery applies.
+ *  An explicit list (including `[]`) is authoritative. `installed` is the
+ *  complete set for this turn so engines that can hide skills natively know
+ *  what to turn off. */
+export interface EngineSkillMount {
+  selected: string[];
+  installed: string[];
+}
+
 export interface EngineRunOpts {
   prompt: string;
   resumeSessionId?: string;
@@ -169,6 +183,10 @@ export interface EngineRunOpts {
   attachments?: string[];
   /** Extra CLI flags to pass to the engine binary (e.g. ["--chrome"]) */
   cliFlags?: string[];
+  /** Per-employee skill visibility. Undefined means native discovery of every
+   *  installed skill; an explicit list (including []) must be enforced by the
+   *  engine where it supports hiding skills. */
+  skillMount?: EngineSkillMount;
   /** Path to MCP config JSON file (passed as --mcp-config to Claude Code) */
   mcpConfigPath?: string;
   /** In-memory resolved MCP server set for this session's employee, threaded to
@@ -495,10 +513,16 @@ export interface Employee {
   /** Gateway-stamped built-in identity. Never sourced from employee YAML. */
   system?: boolean;
   displayName: string;
+  /** Human-facing title for display (badges, prompts, search). Carries no authority. */
+  title?: string;
+  /** Machine role. `ceo` with no reportsTo designates the org root; all
+   *  other values are descriptive. Omitted YAML defaults to `general`. */
+  role?: string;
   department: string;
-  rank: "executive" | "manager" | "senior" | "employee";
   engine: string;
-  model: string;
+  /** Resolved from `config.engines.<engine>.model` when the YAML omits it.
+   *  Undefined means the engine CLI's own default applies. */
+  model?: string;
   persona: string;
   /** Emoji icon for this employee (shown in sidebar, org chart, etc.) */
   emoji?: string;
@@ -520,6 +544,9 @@ export interface Employee {
   alwaysNotify?: boolean;
   /** Who this employee reports to. String = single parent. Array = primary + dotted-line (future). */
   reportsTo?: string | string[];
+  /** Installed skill directory names this employee may use. Unset = all installed;
+   *  [] = none; array = only these. */
+  skills?: string[];
   /** Services this employee provides to the org */
   provides?: ServiceDeclaration[];
 }
@@ -546,7 +573,7 @@ export interface OrgNode {
 /** Warning about a hierarchy issue. */
 export interface OrgWarning {
   employee: string;
-  type: "broken_ref" | "cycle" | "self_ref" | "cross_department" | "multiple_executives";
+  type: "broken_ref" | "cycle" | "self_ref" | "cross_department" | "ceo_not_root" | "multiple_ceo_roots";
   message: string;
   /** The invalid reportsTo value that caused this warning */
   ref?: string;
@@ -554,7 +581,11 @@ export interface OrgWarning {
 
 /** The fully resolved org hierarchy. */
 export interface OrgHierarchy {
-  /** Root node name — executive employee name, or null if no executive YAML exists */
+  /** The designated CEO (`role: ceo`) with no resolved parent, for
+   *  display/layout and as the default approval target. Null when no such
+   *  employee exists; the virtual portal COO is then the fallback. Being root
+   *  alone grants no authority: a CEO decides through the routed target or
+   *  its reports subtree, exactly like any other manager. */
   root: string | null;
   /** All nodes keyed by employee name */
   nodes: Record<string, OrgNode>;
@@ -705,47 +736,7 @@ export interface ConnectorInstance {
   [key: string]: unknown;
 }
 
-/**
- * Model + capability registry.
- *
- * The resolved registry (see shared/models.ts) is the single source of truth for
- * which engines/models exist and what they support. A NEW model shipping is a
- * config edit (`models:` block in config.yaml), zero code change. When the block
- * is absent, the registry is synthesized from `engines.<name>.model` so existing
- * configs keep working.
- */
-
-/** How an engine conveys reasoning-effort to its CLI. */
-export type EffortMechanism = "claude-flag" | "codex-config" | "grok-flag" | "pi-flag" | "none";
-
-/** A single model and its capabilities, as exposed to the UI / validation. */
-export interface ModelInfo {
-  id: string;
-  label: string;
-  supportsEffort: boolean;
-  /** Valid effort levels for THIS model (empty when supportsEffort is false). */
-  effortLevels: string[];
-  /** Context window size in tokens (for the UI context meter). Omit if unknown. */
-  contextWindow?: number;
-  /** Model is in the engine's featured set — shown by default in the picker
-   *  before the "More models…" expansion. Config-driven (engines.<name>.featuredModels). */
-  featured?: boolean;
-}
-
-/** Resolved per-engine registry entry. */
-export interface EngineRegistryEntry {
-  name: string;
-  /** Engine is registered/usable in this build. */
-  available: boolean;
-  /** Default model id for new sessions on this engine. */
-  defaultModel: string;
-  effortMechanism: EffortMechanism;
-  models: ModelInfo[];
-  supportsPty?: boolean; // interactive PTY/CLI view (`/ws/pty`) — stamped by buildRegistry
-}
-
-/** Resolved registry, keyed by engine name. */
-export type ModelRegistry = Record<string, EngineRegistryEntry>;
+export type { EffortMechanism, ModelInfo, EngineRegistryEntry, ModelRegistry, ModelConfigEntry, EngineModelsConfig, ModelsConfig } from "./model-registry-types.js";
 
 // --- Engine quota/limit snapshots ---
 
@@ -812,27 +803,5 @@ export interface EngineLimitsResponse {
   default: string;
   engines: Record<string, EngineLimitEngineSnapshot>;
 }
-
-// --- config.yaml `models:` block shapes (all fields optional/forgiving) ---
-
-export interface ModelConfigEntry {
-  id: string;
-  label?: string;
-  supportsEffort?: boolean;
-  effortLevels?: string[];
-  contextWindow?: number;
-}
-
-export interface EngineModelsConfig {
-  /** Default model id; falls back to the first listed model. */
-  default?: string;
-  effortMechanism?: EffortMechanism;
-  /** Model ids hidden from the resolved registry while discovery stays active. */
-  hidden?: string[];
-  models: ModelConfigEntry[];
-}
-
-/** `models:` block keyed by engine name (claude | codex | antigravity | grok | pi). */
-export type ModelsConfig = Record<string, EngineModelsConfig>;
 
 export type { JinnConfig, PortalConfig } from "./config-types.js";

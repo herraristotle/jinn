@@ -38,10 +38,10 @@ describe("org routes still answer identically through handleOrgApi", () => {
   it("GET /api/org returns departments, employees and hierarchy", async () => {
     const r = await call("GET", "/api/org");
     expect(r.status).toBe(200);
-    // persona is replaced by the compact role on this surface; the exact match proves it.
+    // persona is replaced by the compact summary; role stays the machine role.
     expect(r.body).toEqual({
       departments: ["platform"],
-      employees: [{ ...WORKER, role: "Does platform work", ...EDGES }, DISPATCHER, SHAPER],
+      employees: [{ ...WORKER, summary: "Does platform work", ...EDGES }, DISPATCHER, SHAPER],
       hierarchy: { root: null, sorted: ["worker", "todo-dispatcher", "todo-shaper"], warnings: [] },
     });
   });
@@ -61,10 +61,6 @@ describe("org routes still answer identically through handleOrgApi", () => {
     expect(ok.status).toBe(200);
     // The persisted employee comes back whole; the compact role is list-only.
     expect(ok.body).toEqual({ status: "ok", employee: { ...WORKER, model: "gpt-5.5", persona: PERSONA } });
-
-    const bad = await call("PATCH", "/api/org/employees/worker", { rank: "boss" });
-    expect(bad.status).toBe(400);
-    expect(bad.body).toEqual({ error: 'invalid rank "boss" (valid: executive, manager, senior, employee)' });
 
     const missing = await call("PATCH", "/api/org/employees/ghost", { model: "gpt-5.5" });
     expect(missing.status).toBe(404);

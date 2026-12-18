@@ -26,15 +26,15 @@ fs.mkdirSync(orgDir, { recursive: true });
 fs.writeFileSync(path.join(orgDir, "department.yaml"), "name: platform\n");
 fs.writeFileSync(
   path.join(orgDir, "platform-lead.yaml"),
-  "name: platform-lead\ndisplayName: Platform Lead\ndepartment: platform\nrank: senior\nengine: codex\nmodel: gpt-5.5\npersona: Leads platform implementation.\n",
+  "name: platform-lead\ndisplayName: Platform Lead\ntitle: Platform Lead\ndepartment: platform\nengine: codex\nmodel: gpt-5.5\npersona: Leads platform implementation.\n",
 );
 fs.writeFileSync(
   path.join(orgDir, "platform-manager.yaml"),
-  "name: platform-manager\ndisplayName: Platform Manager\ndepartment: platform\nrank: manager\nengine: codex\nmodel: gpt-5.5\npersona: Manages platform work.\n",
+  "name: platform-manager\ndisplayName: Platform Manager\ntitle: Platform Manager\ndepartment: platform\nengine: codex\nmodel: gpt-5.5\npersona: Manages platform work.\n",
 );
 fs.writeFileSync(
   path.join(orgDir, "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Executes platform work.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Executes platform work.\n",
 );
 
 type Api = typeof import("../api.js");
@@ -171,16 +171,4 @@ describe("approval root resolution without an executive employee", () => {
     expect(escalated.body.workItem.approvalEscalatedAt).toBeTruthy();
   });
 
-  it("keeps an executive employee as the root when one exists", async () => {
-    fs.writeFileSync(
-      path.join(orgDir, "coo.yaml"),
-      "name: coo\ndisplayName: COO\ndepartment: platform\nrank: executive\nengine: codex\nmodel: gpt-5.5\npersona: Runs the company.\n",
-    );
-    // Stands in for the org watcher: a YAML written behind the read owner's
-    // back has to be announced before anyone can be expected to see it.
-    const { refreshOrg } = await import("../org-registry.js");
-    refreshOrg();
-
-    expect(approvalAuthority.resolveRootApprovalTarget()).toEqual({ name: "coo", department: "platform", kind: "employee" });
-  });
 });

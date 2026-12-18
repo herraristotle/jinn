@@ -20,7 +20,7 @@ import { WorkflowService } from "../service.js";
 
 const DELEGATE_SESSION = "session:6f1b0f4c-1f0f-4f0f-8f0f-0f0f0f0f0f0f";
 
-const employee: Employee = { name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work." };
 const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "test-model",
   effortMechanism: "codex-config", models: [{ id: "test-model", label: "Test", supportsEffort: true, effortLevels: ["high"] }] } };

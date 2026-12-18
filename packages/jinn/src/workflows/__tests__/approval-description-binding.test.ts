@@ -12,7 +12,7 @@ import { WorkflowService } from "../service.js";
 import { type WorkflowTodoApprovalMirror } from "../runner.js";
 
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete the task.",
 };
 const models: ModelRegistry = {

@@ -30,11 +30,11 @@ process.env.JINN_HOME = tmp;
 fs.mkdirSync(path.join(tmp, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(tmp, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\npersona: Route-test worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nengine: codex\nmodel: default\npersona: Route-test worker.\n",
 );
 fs.writeFileSync(
   path.join(tmp, "org", "solo-worker.yaml"),
-  "name: solo-worker\ndisplayName: Solo Worker\ndepartment: marketing\nrank: employee\nengine: codex\nmodel: default\npersona: Route-test loner.\n",
+  "name: solo-worker\ndisplayName: Solo Worker\ndepartment: marketing\nengine: codex\nmodel: default\npersona: Route-test loner.\n",
 );
 
 export const api = await import("../../api.js");

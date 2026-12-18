@@ -1,13 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { resolveOrgHierarchy, getPrimaryParent, getAllParents } from "../org-hierarchy.js";
+import { resolveOrgHierarchy, isOrgAncestor } from "../org-hierarchy.js";
 import type { Employee } from "../../shared/types.js";
 
 function emp(name: string, opts: Partial<Employee> = {}): Employee {
   return {
     name,
+    system: opts.system,
     displayName: opts.displayName ?? name,
+    title: opts.title,
+    role: opts.role ?? "general",
     department: opts.department ?? "default",
-    rank: opts.rank ?? "employee",
     engine: opts.engine ?? "claude",
     model: opts.model ?? "opus",
     persona: opts.persona ?? `persona for ${name}`,
@@ -21,33 +23,6 @@ function registry(...employees: Employee[]): Map<string, Employee> {
   return map;
 }
 
-describe("getPrimaryParent", () => {
-  it("returns undefined for undefined input", () => {
-    expect(getPrimaryParent(undefined)).toBeUndefined();
-  });
-  it("returns the string when given a string", () => {
-    expect(getPrimaryParent("boss")).toBe("boss");
-  });
-  it("returns first element when given an array", () => {
-    expect(getPrimaryParent(["boss", "mentor"])).toBe("boss");
-  });
-  it("returns undefined for empty array", () => {
-    expect(getPrimaryParent([])).toBeUndefined();
-  });
-});
-
-describe("getAllParents", () => {
-  it("returns empty array for undefined", () => {
-    expect(getAllParents(undefined)).toEqual([]);
-  });
-  it("wraps string in array", () => {
-    expect(getAllParents("boss")).toEqual(["boss"]);
-  });
-  it("returns array as-is", () => {
-    expect(getAllParents(["boss", "mentor"])).toEqual(["boss", "mentor"]);
-  });
-});
-
 describe("resolveOrgHierarchy", () => {
   it("handles empty registry", () => {
     const h = resolveOrgHierarchy(new Map());
@@ -57,18 +32,24 @@ describe("resolveOrgHierarchy", () => {
     expect(Object.keys(h.nodes)).toHaveLength(0);
   });
 
-  it("single employee, no reportsTo → reports to root", () => {
-    const h = resolveOrgHierarchy(registry(emp("alice")));
-    expect(h.root).toBeNull();
+  it("a CEO with no reportsTo is the root", () => {
+    const h = resolveOrgHierarchy(registry(emp("alice", { role: "ceo" })));
+    expect(h.root).toBe("alice");
     expect(h.nodes["alice"].parentName).toBeNull();
     expect(h.nodes["alice"].depth).toBe(0);
     expect(h.sorted).toEqual(["alice"]);
   });
 
-  it("executive becomes root", () => {
+  it("a single employee without role ceo is top-level, not the root", () => {
+    const h = resolveOrgHierarchy(registry(emp("alice")));
+    expect(h.root).toBeNull();
+    expect(h.nodes["alice"].parentName).toBeNull();
+  });
+
+  it("the root CEO anchors a reportsTo tree", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("coo", { rank: "executive", department: "exec" }),
+        emp("coo", { department: "exec", role: "ceo" }),
         emp("alice", { department: "eng", reportsTo: "coo" }),
       ),
     );
@@ -79,12 +60,60 @@ describe("resolveOrgHierarchy", () => {
     expect(h.nodes["alice"].depth).toBe(1);
   });
 
+  it("system employees do not hide the real org's root CEO", () => {
+    const h = resolveOrgHierarchy(
+      registry(
+        emp("todo-shaper", { department: "system", system: true, role: "system" }),
+        emp("coo", { department: "exec", role: "ceo" }),
+        emp("eng", { department: "eng", reportsTo: "coo" }),
+      ),
+    );
+    expect(h.root).toBe("coo");
+    expect(h.nodes["todo-shaper"].parentName).toBeNull();
+  });
+
+  it("multiple top-level employees without a CEO leave no root", () => {
+    const h = resolveOrgHierarchy(
+      registry(
+        emp("coo", { department: "exec" }),
+        emp("someone", { department: "exec" }),
+      ),
+    );
+    expect(h.root).toBeNull();
+    expect(h.nodes["coo"].parentName).toBeNull();
+    expect(h.nodes["someone"].parentName).toBeNull();
+  });
+
+  it("multiple root CEOs warn and pick the first by name", () => {
+    const h = resolveOrgHierarchy(
+      registry(
+        emp("zoe", { department: "exec", role: "ceo" }),
+        emp("alice", { department: "exec", role: "ceo" }),
+      ),
+    );
+    expect(h.root).toBe("alice");
+    expect(h.warnings.filter((w) => w.type === "multiple_ceo_roots")).toHaveLength(1);
+  });
+
+  it("a CEO with a manager is not the root and warns", () => {
+    const h = resolveOrgHierarchy(
+      registry(
+        emp("alice", { department: "exec", role: "ceo", reportsTo: "chair" }),
+        emp("chair", { department: "exec" }),
+      ),
+    );
+    expect(h.root).toBeNull();
+    expect(h.warnings).toEqual([
+      expect.objectContaining({ employee: "alice", type: "ceo_not_root", ref: "chair" }),
+    ]);
+  });
+
   it("linear chain → correct depths and directReports", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("coo", { rank: "executive", department: "exec" }),
-        emp("mgr", { rank: "manager", department: "eng", reportsTo: "coo" }),
-        emp("dev", { rank: "employee", department: "eng", reportsTo: "mgr" }),
+        emp("coo", { department: "exec" }),
+        emp("mgr", { department: "eng", reportsTo: "coo" }),
+        emp("dev", { department: "eng", reportsTo: "mgr" }),
       ),
     );
     expect(h.nodes["coo"].depth).toBe(0);
@@ -98,9 +127,9 @@ describe("resolveOrgHierarchy", () => {
   it("chain is computed correctly", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("coo", { rank: "executive", department: "exec" }),
-        emp("mgr", { rank: "manager", department: "eng", reportsTo: "coo" }),
-        emp("dev", { rank: "employee", department: "eng", reportsTo: "mgr" }),
+        emp("coo", { department: "exec" }),
+        emp("mgr", { department: "eng", reportsTo: "coo" }),
+        emp("dev", { department: "eng", reportsTo: "mgr" }),
       ),
     );
     expect(h.nodes["coo"].chain).toEqual(["coo"]);
@@ -121,7 +150,7 @@ describe("resolveOrgHierarchy", () => {
     expect(h.sorted.length).toBe(3);
   });
 
-  it("broken ref → warning emitted, smart default applied", () => {
+  it("broken ref → warning emitted, the employee becomes a root", () => {
     const h = resolveOrgHierarchy(
       registry(emp("alice", { department: "eng", reportsTo: "nonexistent" })),
     );
@@ -132,7 +161,7 @@ describe("resolveOrgHierarchy", () => {
     expect(h.nodes["alice"].parentName).toBeNull();
   });
 
-  it("self ref → warning emitted, smart default applied", () => {
+  it("self ref → warning emitted, the employee becomes a root", () => {
     const h = resolveOrgHierarchy(
       registry(emp("alice", { department: "eng", reportsTo: "alice" })),
     );
@@ -144,8 +173,8 @@ describe("resolveOrgHierarchy", () => {
   it("cross-department reporting → warning emitted, relationship preserved", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("mgr", { rank: "manager", department: "eng" }),
-        emp("writer", { rank: "employee", department: "marketing", reportsTo: "mgr" }),
+        emp("mgr", { department: "eng" }),
+        emp("writer", { department: "marketing", reportsTo: "mgr" }),
       ),
     );
     const crossWarnings = h.warnings.filter((w) => w.type === "cross_department");
@@ -153,96 +182,67 @@ describe("resolveOrgHierarchy", () => {
     expect(h.nodes["writer"].parentName).toBe("mgr");
   });
 
-  it("multiple executives → first alphabetical used as root, warning emitted", () => {
+  it("multiple unconnected employees leave no single display root", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("alpha", { rank: "executive", department: "exec" }),
-        emp("beta", { rank: "executive", department: "exec" }),
-      ),
-    );
-    expect(h.root).toBe("alpha");
-    const multiWarnings = h.warnings.filter((w) => w.type === "multiple_executives");
-    expect(multiWarnings).toHaveLength(1);
-    expect(multiWarnings[0].employee).toBe("beta");
-  });
-
-  it("no executive → root is null", () => {
-    const h = resolveOrgHierarchy(
-      registry(
-        emp("alice", { rank: "manager", department: "eng" }),
-        emp("bob", { rank: "employee", department: "eng", reportsTo: "alice" }),
+        emp("alpha", { department: "exec" }),
+        emp("beta", { department: "exec" }),
       ),
     );
     expect(h.root).toBeNull();
+    expect(h.warnings).toEqual([]);
+  });
+
+  it("a reportsTo tree resolves its root CEO", () => {
+    const h = resolveOrgHierarchy(
+      registry(
+        emp("alice", { department: "eng", role: "ceo" }),
+        emp("bob", { department: "eng", reportsTo: "alice" }),
+      ),
+    );
+    expect(h.root).toBe("alice");
     expect(h.nodes["alice"].parentName).toBeNull();
     expect(h.nodes["bob"].parentName).toBe("alice");
   });
 
-  it("smart defaults: manager preferred over senior in same dept", () => {
+  it("no implicit parenting: unconnected employees stay roots", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("mgr", { rank: "manager", department: "eng" }),
-        emp("sr", { rank: "senior", department: "eng" }),
-        emp("dev", { rank: "employee", department: "eng" }),
+        emp("mgr", { department: "eng" }),
+        emp("sr", { department: "eng" }),
+        emp("dev", { department: "eng" }),
       ),
     );
-    expect(h.nodes["sr"].parentName).toBe("mgr");
-    expect(h.nodes["dev"].parentName).toBe("mgr");
+    expect(h.nodes["mgr"].parentName).toBeNull();
+    expect(h.nodes["sr"].parentName).toBeNull();
+    expect(h.nodes["dev"].parentName).toBeNull();
+    expect(h.nodes["mgr"].directReports).toEqual([]);
   });
 
-  it("smart defaults: employee alone in dept reports to root", () => {
-    const h = resolveOrgHierarchy(
-      registry(emp("lonely", { rank: "employee", department: "solo" })),
-    );
-    expect(h.nodes["lonely"].parentName).toBeNull();
-  });
-
-  it("smart defaults: two managers same dept both report to root (same-rank rule)", () => {
+  it("mixed explicit edges → only reportsTo builds the tree", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("mgr-a", { rank: "manager", department: "eng" }),
-        emp("mgr-b", { rank: "manager", department: "eng" }),
-      ),
-    );
-    expect(h.nodes["mgr-a"].parentName).toBeNull();
-    expect(h.nodes["mgr-b"].parentName).toBeNull();
-  });
-
-  it("smart defaults: two seniors no manager both report to root", () => {
-    const h = resolveOrgHierarchy(
-      registry(
-        emp("sr-a", { rank: "senior", department: "eng" }),
-        emp("sr-b", { rank: "senior", department: "eng" }),
-      ),
-    );
-    expect(h.nodes["sr-a"].parentName).toBeNull();
-    expect(h.nodes["sr-b"].parentName).toBeNull();
-  });
-
-  it("mixed explicit and smart defaults → correct tree", () => {
-    const h = resolveOrgHierarchy(
-      registry(
-        emp("coo", { rank: "executive", department: "exec" }),
-        emp("eng-lead", { rank: "manager", department: "eng", reportsTo: "coo" }),
-        emp("dev-a", { rank: "employee", department: "eng" }),
-        emp("dev-b", { rank: "employee", department: "eng", reportsTo: "eng-lead" }),
-        emp("mkt-lead", { rank: "manager", department: "mkt" }),
-        emp("writer", { rank: "employee", department: "mkt" }),
+        emp("coo", { department: "exec" }),
+        emp("eng-lead", { department: "eng", reportsTo: "coo" }),
+        emp("dev-a", { department: "eng" }),
+        emp("dev-b", { department: "eng", reportsTo: "eng-lead" }),
+        emp("mkt-lead", { department: "mkt" }),
+        emp("writer", { department: "mkt", reportsTo: "mkt-lead" }),
       ),
     );
     expect(h.nodes["eng-lead"].parentName).toBe("coo");
-    expect(h.nodes["dev-a"].parentName).toBe("eng-lead");
+    expect(h.nodes["dev-a"].parentName).toBeNull();
     expect(h.nodes["dev-b"].parentName).toBe("eng-lead");
     expect(h.nodes["mkt-lead"].parentName).toBeNull();
     expect(h.nodes["writer"].parentName).toBe("mkt-lead");
   });
 
-  it("sorted order is BFS (root first)", () => {
+  it("sorted order is BFS (root CEO first)", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("coo", { rank: "executive", department: "exec" }),
-        emp("mgr", { rank: "manager", department: "eng", reportsTo: "coo" }),
-        emp("dev", { rank: "employee", department: "eng", reportsTo: "mgr" }),
+        emp("coo", { department: "exec", role: "ceo" }),
+        emp("mgr", { department: "eng", reportsTo: "coo" }),
+        emp("dev", { department: "eng", reportsTo: "mgr" }),
       ),
     );
     expect(h.sorted.indexOf("coo")).toBeLessThan(h.sorted.indexOf("mgr"));
@@ -252,13 +252,31 @@ describe("resolveOrgHierarchy", () => {
   it("directReports are sorted by department then name", () => {
     const h = resolveOrgHierarchy(
       registry(
-        emp("coo", { rank: "executive", department: "exec" }),
-        emp("charlie", { rank: "manager", department: "eng", reportsTo: "coo" }),
-        emp("alice", { rank: "manager", department: "design", reportsTo: "coo" }),
-        emp("bob", { rank: "manager", department: "design", reportsTo: "coo" }),
+        emp("coo", { department: "exec" }),
+        emp("charlie", { department: "eng", reportsTo: "coo" }),
+        emp("alice", { department: "design", reportsTo: "coo" }),
+        emp("bob", { department: "design", reportsTo: "coo" }),
       ),
     );
     const reports = h.nodes["coo"].directReports;
     expect(reports).toEqual(["alice", "bob", "charlie"]);
+  });
+});
+
+describe("isOrgAncestor", () => {
+  it("is true for a transitive manager and false otherwise", () => {
+    const h = resolveOrgHierarchy(
+      registry(
+        emp("coo"),
+        emp("mgr", { reportsTo: "coo" }),
+        emp("dev", { reportsTo: "mgr" }),
+        emp("other"),
+      ),
+    );
+    expect(isOrgAncestor(h, "coo", "dev")).toBe(true);
+    expect(isOrgAncestor(h, "mgr", "dev")).toBe(true);
+    expect(isOrgAncestor(h, "dev", "mgr")).toBe(false);
+    expect(isOrgAncestor(h, "other", "dev")).toBe(false);
+    expect(isOrgAncestor(h, "dev", "dev")).toBe(false);
   });
 });

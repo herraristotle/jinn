@@ -15,7 +15,7 @@ import {
 /**
  * What the COO lane may and may not do to a Todo it does not own.
  *
- * The COO is not an org employee, so `authorizeWorkItemOwnerManagerOrRoot()`
+ * The COO is not an org employee, so `authorizeWorkItemOwnerOrManager()`
  * used to refuse it for having no employee name to check — the shape that makes
  * it the operator's own lane read as no identity at all. It is admitted now, and
  * the refusal it used to get still stands for the employee-less session anyone
@@ -31,7 +31,7 @@ process.env.JINN_HOME = tmp;
 fs.mkdirSync(path.join(tmp, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(tmp, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nengine: codex\nmodel: gpt-5.5\npersona: Generic route-test worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nengine: codex\nmodel: gpt-5.5\npersona: Generic route-test worker.\n",
 );
 
 type Api = typeof import("../api.js");

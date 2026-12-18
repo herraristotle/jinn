@@ -28,7 +28,6 @@ fs.writeFileSync(
     "name: route-worker",
     "displayName: Route Worker",
     "department: platform",
-    "rank: employee",
     "engine: codex",
     "model: gpt-5.6-sol",
     "persona: Completes bounded route work",

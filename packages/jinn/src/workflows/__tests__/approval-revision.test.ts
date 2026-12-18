@@ -33,7 +33,7 @@ import type { WorkflowRevisionRequest, WorkflowTodoLifecycle } from "../runner.j
  * is gateway/__tests__/workflow-todo-revision.test.ts. */
 
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete the task.",
 };
 const models: ModelRegistry = {

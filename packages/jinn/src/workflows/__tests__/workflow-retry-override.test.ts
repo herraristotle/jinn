@@ -20,7 +20,7 @@ import { WorkflowService } from "../service.js";
 const sessionHome = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-workflow-retry-override-"));
 process.env.JINN_HOME = sessionHome;
 
-const employee: Employee = { name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "platform",
   engine: "codex", model: "gpt-5.6-sol", persona: "Complete work." };
 const models: ModelRegistry = {
   codex: { name: "codex", available: true, defaultModel: "gpt-5.6-sol",

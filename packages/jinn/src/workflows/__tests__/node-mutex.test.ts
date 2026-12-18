@@ -18,7 +18,7 @@ import type { WorkflowSessionExecutor } from "../session-executor.js";
 import { WorkflowService } from "../service.js";
 
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work.",
 };
 const models: ModelRegistry = {

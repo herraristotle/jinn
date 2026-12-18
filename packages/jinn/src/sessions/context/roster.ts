@@ -41,21 +41,17 @@ function stablePriority(
     .map(({ name }) => name);
 }
 
-/** Report-holders first, then managers, then everyone else. */
+/** Report-holders first, then everyone else. */
 function byStanding(names: string[], hierarchy: OrgHierarchy): string[] {
-  return stablePriority(names, hierarchy, (node) => {
-    if (node.directReports.length > 0) return 0;
-    if (node.employee.rank === "manager") return 1;
-    return 2;
-  });
+  return stablePriority(names, hierarchy, (node) => (node.directReports.length > 0 ? 0 : 1));
 }
 
 function topLevelRosterNames(hierarchy: OrgHierarchy, employee?: Employee): string[] {
-  const executiveName = hierarchy.root ?? (employee?.rank === "executive" ? employee.name : null);
-  const executive = executiveName ? hierarchy.nodes[executiveName] : undefined;
-  const roots = hierarchy.sorted.filter((name) => hierarchy.nodes[name]?.parentName === null && name !== executiveName);
-  const names = executive?.directReports.length
-    ? [...executive.directReports, ...roots]
+  const rootName = hierarchy.root;
+  const root = rootName ? hierarchy.nodes[rootName] : undefined;
+  const roots = hierarchy.sorted.filter((name) => hierarchy.nodes[name]?.parentName === null && name !== rootName);
+  const names = root?.directReports.length
+    ? [...root.directReports, ...roots]
     : hierarchy.sorted.filter((name) => hierarchy.nodes[name]?.parentName === null);
   return [...new Set(names)].filter((name) => name !== employee?.name && hierarchy.nodes[name]);
 }
@@ -73,15 +69,9 @@ function appendRosterGroup(lines: string[], group: RosterGroup, render: RosterRe
   }
 }
 
-/** The COO's view, and an executive's: the top-level routing lanes. */
+/** The COO's view, and the org root's: the top-level routing lanes. */
 function appendTopLevelRoster(lines: string[], employee: Employee | undefined, render: RosterRender): void {
   const { hierarchy, compact } = render;
-  if (employee?.rank === "executive") {
-    const node = hierarchy.nodes[employee.name];
-    if (node?.parentName && hierarchy.nodes[node.parentName]) {
-      appendRosterGroup(lines, { heading: "Your manager", names: [node.parentName], cap: 1 }, render);
-    }
-  }
   appendRosterGroup(lines, {
     heading: "Top-level employees",
     names: byStanding(topLevelRosterNames(hierarchy, employee), hierarchy),
@@ -154,7 +144,7 @@ function renderScopedRoster(
   const render: RosterRender = { hierarchy, portalName, compact, jinnMcpAttached };
   const lines = [WORKING_ROSTER_HEADING];
 
-  if (!employee || employee.rank === "executive") {
+  if (!employee || hierarchy.root === employee.name) {
     appendTopLevelRoster(lines, employee, render);
   } else if (!appendEmployeeRoster(lines, employee, render)) {
     return null;

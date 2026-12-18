@@ -15,7 +15,7 @@ import { WorkflowService } from "../service.js";
 
 const sessionHome = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-workflow-recovery-sessions-"));
 process.env.JINN_HOME = sessionHome;
-const employee: Employee = { name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work." };
 const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "test-model",
   effortMechanism: "codex-config", models: [{ id: "test-model", label: "Test", supportsEffort: true, effortLevels: ["high"] }] } };

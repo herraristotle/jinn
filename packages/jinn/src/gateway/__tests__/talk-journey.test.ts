@@ -23,7 +23,6 @@ fs.writeFileSync(path.join(home, "org", "platform", "a-worker.yaml"), [
   "name: a-worker",
   "displayName: A Worker",
   "department: platform",
-  "rank: senior",
   "engine: test-engine",
   "model: test-model",
   "persona: Complete bounded platform work.",

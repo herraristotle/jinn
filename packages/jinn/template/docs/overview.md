@@ -13,7 +13,7 @@ The company operating model is in [company-doctrine.md](company-doctrine.md). Th
 - **Gateway**: Single Node.js process that accepts messages from multiple sources and routes them to AI engines
 - **Connectors**: Modular input/output adapters (Slack, web UI, future: Discord, iMessage)
 - **Cron**: Scheduled AI jobs with hot-reloadable configuration
-- **Organization**: Employee personas with departments, ranks, Todos, and inter-agent sessions
+- **Organization**: Employee personas with departments, an explicit reporting hierarchy, Todos, and inter-agent sessions
 - **Skills**: Markdown instruction sets that engines read and follow natively
 - **Self-modification**: {{portalName}} can edit its own config, skills, cron jobs, and org structure at runtime
 

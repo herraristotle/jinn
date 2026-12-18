@@ -20,15 +20,15 @@ fs.mkdirSync(path.join(tmp, "org"), { recursive: true });
 // platform-lead manages platform-worker; solo-worker is unrelated.
 fs.writeFileSync(
   path.join(tmp, "org", "platform-lead.yaml"),
-  "name: platform-lead\ndisplayName: Platform Lead\ndepartment: platform\nrank: senior\nengine: codex\nmodel: default\npersona: Edit-authority manager.\n",
+  "name: platform-lead\ndisplayName: Platform Lead\ndepartment: platform\nengine: codex\nmodel: default\npersona: Edit-authority manager.\n",
 );
 fs.writeFileSync(
   path.join(tmp, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\nreportsTo: platform-lead\npersona: Edit-authority worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nengine: codex\nmodel: default\nreportsTo: platform-lead\npersona: Edit-authority worker.\n",
 );
 fs.writeFileSync(
   path.join(tmp, "org", "solo-worker.yaml"),
-  "name: solo-worker\ndisplayName: Solo Worker\ndepartment: marketing\nrank: employee\nengine: codex\nmodel: default\npersona: Edit-authority loner.\n",
+  "name: solo-worker\ndisplayName: Solo Worker\ndepartment: marketing\nengine: codex\nmodel: default\npersona: Edit-authority loner.\n",
 );
 
 type Api = typeof import("../api.js");

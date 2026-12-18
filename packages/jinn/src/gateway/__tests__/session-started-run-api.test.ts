@@ -40,7 +40,7 @@ beforeAll(async () => {
   ({ WorkflowService } = await import("../../workflows/service.js"));
 });
 
-const employee: Employee = { name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "platform",
   engine: "test-engine", model: "model-a", effortLevel: "high", persona: "Executes work." };
 const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "model-a",
   effortMechanism: "codex-config",

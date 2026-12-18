@@ -52,9 +52,9 @@ function tool(name: string): JinnMcpTool {
 const ORG_BODY = {
   departments: ["platform", "growth"],
   employees: [
-    { name: "platform-lead", displayName: "Platform Lead", department: "platform", rank: "manager", engine: "codex", role: "Leads platform", parentName: null, directReports: ["platform-worker"] },
-    { name: "platform-worker", displayName: "Platform Worker", department: "platform", rank: "senior", engine: "claude", role: "Builds platform", parentName: "platform-lead", directReports: [] },
-    { name: "growth-writer", displayName: "Growth Writer", department: "growth", rank: "senior", engine: "claude", role: "Writes growth", parentName: null, directReports: [] },
+    { name: "platform-lead", displayName: "Platform Lead", department: "platform", title: "Platform Lead", engine: "codex", role: "general", summary: "Leads platform", parentName: null, directReports: ["platform-worker"] },
+    { name: "platform-worker", displayName: "Platform Worker", department: "platform", title: "Platform Engineer", engine: "claude", role: "general", summary: "Builds platform", parentName: "platform-lead", directReports: [] },
+    { name: "growth-writer", displayName: "Growth Writer", department: "growth", engine: "claude", role: "general", summary: "Writes growth", parentName: null, directReports: [] },
   ],
   hierarchy: { root: null, sorted: [], warnings: [] },
 };
@@ -65,29 +65,40 @@ describe("org tools — registry + schemas", () => {
     expect(tools.map((t) => t.name)).toEqual(["list_employees", "get_employee", "find_employees"]);
     expect(tool("get_employee").inputSchema.required).toEqual(["name"]);
     expect(tool("find_employees").inputSchema.required).toBeUndefined();
+    expect(tool("find_employees").inputSchema.properties).toEqual({
+      department: { type: "string" },
+      engine: { type: "string" },
+    });
     expect(tool("list_employees").description).toBe("List compact employee rows with reporting lines.");
-    expect(tool("find_employees").description).toContain("role, not full personas");
+    expect(tool("find_employees").description).toContain("not full personas");
   });
 });
 
 describe("org tools — unit (stub gateway)", () => {
   it("find_employees ANDs the passed filters, case-insensitively, and returns compact rows without personas", async () => {
     const { calls, ctx } = stub(() => ({ status: 200, body: ORG_BODY }));
-    const out = (await tool("find_employees").handler({ department: "Platform", rank: "SENIOR" }, ctx)) as {
+    const out = (await tool("find_employees").handler({ department: "Platform", engine: "CLAUDE" }, ctx)) as {
       matches: Array<Record<string, unknown>>;
       hint: string;
     };
     expect(calls[0].url).toBe("http://127.0.0.1:7777/api/org");
     expect(out.matches).toHaveLength(1);
-    expect(out.matches[0]).toMatchObject({ name: "platform-worker", role: "Builds platform", reportsTo: "platform-lead" });
+    expect(out.matches[0]).toMatchObject({
+      name: "platform-worker",
+      role: "general",
+      summary: "Builds platform",
+      title: "Platform Engineer",
+      reportsTo: "platform-lead",
+    });
+    expect(out.matches[0]).not.toHaveProperty("rank");
     expect(JSON.stringify(out.matches)).not.toContain("persona");
     expect(out.hint).toContain("get_employee");
   });
 
   it("a single filter matches broadly; engine filter works", async () => {
     const { ctx } = stub(() => ({ status: 200, body: ORG_BODY }));
-    const seniors = (await tool("find_employees").handler({ rank: "senior" }, ctx)) as { matches: unknown[] };
-    expect(seniors.matches).toHaveLength(2);
+    const platform = (await tool("find_employees").handler({ department: "platform" }, ctx)) as { matches: unknown[] };
+    expect(platform.matches).toHaveLength(2);
     const codex = (await tool("find_employees").handler({ engine: "codex" }, ctx)) as { matches: Array<{ name: string }> };
     expect(codex.matches.map((m) => m.name)).toEqual(["platform-lead"]);
   });
@@ -106,7 +117,7 @@ describe("org tools — unit (stub gateway)", () => {
   });
 
   it("get_employee passes the full record (incl. persona) through with a delegation hint; 404 → discovery hint", async () => {
-    const full = { name: "platform-worker", persona: "You build the platform.", department: "platform", rank: "senior" };
+    const full = { name: "platform-worker", persona: "You build the platform.", department: "platform", title: "Platform Engineer" };
     const ok = stub(() => ({ status: 200, body: full }));
     const out = (await tool("get_employee").handler({ name: "platform-worker" }, ok.ctx)) as {
       employee: Record<string, unknown>;
@@ -118,7 +129,7 @@ describe("org tools — unit (stub gateway)", () => {
 
     const missing = stub(() => ({ status: 404, body: { error: "Not found" } }));
     await expect(tool("get_employee").handler({ name: "ghost" }, missing.ctx)).rejects.toThrow(
-      /"ghost" not found.*find_employees/is,
+      /"ghost" not found.*filter by department\/engine.*list_employees/is,
     );
   });
 
@@ -198,16 +209,16 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(orgDir, "platform"), { recursive: true });
   fs.mkdirSync(path.join(orgDir, "growth"), { recursive: true });
   const write = (rel: string, y: string) => fs.writeFileSync(path.join(orgDir, rel), y);
-  write("platform/a-lead.yaml", "name: a-lead\ndisplayName: A Lead\nrank: manager\nengine: codex\npersona: Leads the platform team.\n");
+  write("platform/a-lead.yaml", "name: a-lead\ndisplayName: A Lead\ntitle: Platform Lead\nengine: codex\npersona: Leads the platform team.\n");
   write(
     "platform/a-worker.yaml",
-    "name: a-worker\ndisplayName: A Worker\nrank: senior\nengine: claude\nreportsTo: a-lead\npersona: You are Builds the platform.\n",
+    "name: a-worker\ndisplayName: A Worker\ntitle: Platform Engineer\nengine: claude\nreportsTo: a-lead\npersona: You are Builds the platform.\n",
   );
-  write("growth/b-writer.yaml", "name: b-writer\ndisplayName: B Writer\nrank: senior\nengine: claude\npersona: Writes growth content.\n");
+  write("growth/b-writer.yaml", "name: b-writer\ndisplayName: B Writer\ntitle: Growth Writer\nengine: claude\npersona: Writes growth content.\n");
 });
 
 describe("org tools — integration against the real org routes", () => {
-  it("discovery flow: find by department+rank → get the persona → the hint names the spawn tool", async () => {
+  it("discovery flow: find by department+engine → get the persona → the hint names the spawn tool", async () => {
     const ctx: JinnMcpContext = {
       gatewayUrl: "http://gateway.test",
       fetchFn: apiFetch(),
@@ -215,11 +226,17 @@ describe("org tools — integration against the real org routes", () => {
       sessionCapability: ensureSessionCapability(integrationCallerId),
     };
 
-    const found = (await tool("find_employees").handler({ department: "platform", rank: "senior" }, ctx)) as {
-      matches: Array<{ name: string; role: string; reportsTo: string | null }>;
+    const found = (await tool("find_employees").handler({ department: "platform", engine: "claude" }, ctx)) as {
+      matches: Array<{ name: string; role: string; summary: string; title: string; reportsTo: string | null }>;
     };
     expect(found.matches).toHaveLength(1);
-    expect(found.matches[0]).toMatchObject({ name: "a-worker", role: "Builds the platform", reportsTo: "a-lead" });
+    expect(found.matches[0]).toMatchObject({
+      name: "a-worker",
+      role: "general",
+      summary: "Builds the platform",
+      title: "Platform Engineer",
+      reportsTo: "a-lead",
+    });
     expect(JSON.stringify(found.matches)).not.toContain("persona");
 
     const got = (await tool("get_employee").handler({ name: "a-worker" }, ctx)) as {

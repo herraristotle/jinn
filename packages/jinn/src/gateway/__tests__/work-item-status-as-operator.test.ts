@@ -19,8 +19,8 @@ import {
  *
  * The COO is not an org employee, so the claim is decided by session SHAPE —
  * top-level, employee-less, no workflow provenance — and not by any employee
- * name. The fixture keeps an executive precisely to prove that rank buys
- * nothing here.
+ * name. The fixture names a company COO precisely to prove that a matching
+ * employee name buys nothing here.
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-wi-as-operator-"));
@@ -28,11 +28,11 @@ process.env.JINN_HOME = tmp;
 fs.mkdirSync(path.join(tmp, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(tmp, "org", "company-coo.yaml"),
-  "name: company-coo\ndisplayName: Company COO\ndepartment: company\nrank: executive\nengine: codex\nmodel: default\npersona: Generic route-test COO.\n",
+  "name: company-coo\ndisplayName: Company COO\ndepartment: company\nengine: codex\nmodel: default\npersona: Generic route-test COO.\n",
 );
 fs.writeFileSync(
   path.join(tmp, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
 );
 
 type Api = typeof import("../api.js");
@@ -148,7 +148,7 @@ describe("POST /api/work-items/:id/status — asOperator", () => {
     );
   });
 
-  it("refuses every employee's claim, executive rank included — the COO is not an employee", async () => {
+  it("refuses every employee's claim, including the executive — the COO is not an employee", async () => {
     for (const [employee, ref] of [["platform-worker", "web:worker-claims"], ["company-coo", "web:executive-claims"]] as const) {
       const item = store.createWorkItem({ title: `Not ${employee}'s to arm`, status: "backlog" });
       const cap = await setStatus(item.id, { status: "assigned", asOperator: true }, toolHeaders(session(employee, ref)));

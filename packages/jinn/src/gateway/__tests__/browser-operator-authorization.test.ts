@@ -26,7 +26,7 @@ portal:
 fs.mkdirSync(path.join(testHome, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(testHome, "org", "operator.yaml"),
-  "name: operator\ndisplayName: Operator\ndepartment: company\nrank: executive\nengine: codex\nmodel: default\npersona: Runs the organization.\n",
+  "name: operator\ndisplayName: Operator\ndepartment: company\nengine: codex\nmodel: default\npersona: Runs the organization.\n",
 );
 
 type Api = typeof import("../api.js");

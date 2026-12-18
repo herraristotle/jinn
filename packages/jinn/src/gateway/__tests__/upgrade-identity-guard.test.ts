@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type http from "node:http";
 import { rejectUnverifiedIdentifiedUpgradeCaller } from "../upgrade-guards.js";
 import * as guards from "../upgrade-guards.js";
-import { isSameOriginBrowserRequest } from "../api.js";
+import { isSameOriginBrowserRequest } from "../request-authority.js";
 import {
   CALLER_SESSION_CAPABILITY_HEADER,
   CALLER_SESSION_HEADER,

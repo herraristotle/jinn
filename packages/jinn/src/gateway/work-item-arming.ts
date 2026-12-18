@@ -27,10 +27,11 @@ export function workItemActor(caller: WorkItemCaller): string {
  * no-op, and the gateway's own top-level agent session, the COO the operator is
  * talking to.
  *
- * The COO is deliberately NOT an org employee — the portal is the root, and
+ * The COO is deliberately NOT an org employee. When no CEO is designated,
  * `resolveRootApprovalTarget()` answers with a VIRTUAL root that matches no
- * session's employee. So the claim cannot be keyed on an employee name; it is
- * keyed on the session shape only the operator's own surfaces produce
+ * session's employee. A designated CEO is the approval root, but this claim
+ * is still keyed on the portal session shape, never on the root name — the shape
+ * only the operator's own surfaces produce
  * (`isPortalAgentSession`). An employee session never has that shape, and
  * neither does anything an employee can spawn.
  *

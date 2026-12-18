@@ -19,7 +19,7 @@ import { WorkflowService } from "../service.js";
 
 const NOW = "2026-08-18T12:00:00.000Z";
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work.",
 };
 const models: ModelRegistry = {

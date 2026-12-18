@@ -15,7 +15,6 @@ fs.writeFileSync(
     "name: roster-worker",
     "displayName: Roster Worker",
     "department: platform",
-    "rank: employee",
     "engine: codex",
     "model: gpt-5.6-sol",
     "persona: Completes bounded platform work",

@@ -29,7 +29,7 @@ vi.mock("../../shared/engine-health.js", async (importOriginal) => ({
 
 const QUOTA = "Interactive turn failed: usage limit reached";
 
-const employee: Employee = { name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "platform",
   engine: "codex", model: "sol", persona: "Complete the work." };
 const models: ModelRegistry = {
   codex: { name: "codex", available: true, defaultModel: "sol",

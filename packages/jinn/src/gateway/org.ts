@@ -5,44 +5,22 @@ import { resolveJinnHome } from "../shared/paths.js";
 import type { Employee, JinnConfig } from "../shared/types.js";
 import { logger } from "../shared/logger.js";
 import { getModelRegistry, effortLevelsForModel } from "../shared/models.js";
+import { installedSkillNames } from "../shared/skill-commands.js";
+import { walkEmployeeYamls, WRITABLE_FIELDS, type EmployeeUpdate } from "./org-yaml.js";
 import {
-  isSystemEmployeeName,
   resolveSystemEmployees,
   SYSTEM_EMPLOYEE_OVERRIDE_FIELDS,
 } from "./system-employees.js";
 
-/**
- * Recursively walk `dir`, invoking `visit` for every employee YAML file
- * (.yaml/.yml, skipping department.yaml). Stops early and returns the first
- * non-undefined value `visit` returns; visitors that never return a value
- * walk the whole tree.
- */
-function walkEmployeeYamls<T>(
-  dir: string,
-  visit: (fullPath: string) => T | undefined,
-): T | undefined {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const found = walkEmployeeYamls(fullPath, visit);
-      if (found !== undefined) return found;
-    } else if (
-      (entry.name.endsWith(".yaml") || entry.name.endsWith(".yml")) &&
-      entry.name !== "department.yaml"
-    ) {
-      const found = visit(fullPath);
-      if (found !== undefined) return found;
-    }
-  }
-  return undefined;
-}
+export { updateEmployeeYaml } from "./org-yaml.js";
+export type { EmployeeUpdate } from "./org-yaml.js";
 
 export function scanOrg(config?: JinnConfig): Map<string, Employee> {
   const registry = new Map<string, Employee>(
     resolveSystemEmployees(config).map((employee) => [employee.name, employee]),
   );
   const orgDir = path.join(resolveJinnHome(), "org");
+  let installedSkills: Set<string> | undefined;
 
   if (!fs.existsSync(orgDir)) return registry;
 
@@ -74,20 +52,57 @@ export function scanOrg(config?: JinnConfig): Map<string, Employee> {
           return undefined;
         }
         if (!data.persona) return undefined;
+        // Rank and orgRoot are gone, not deprecated: reporting comes from
+        // reportsTo, and approval authority comes from the reports graph. A
+        // file still carrying either field would otherwise load with a
+        // silently different hierarchy, so name the field and what replaced it.
+        if ("rank" in data) {
+          logger.warn(`Employee "${name}" sets "rank", which is ignored; declare "reportsTo" to keep the reporting line.`);
+        }
+        if ("orgRoot" in data) {
+          logger.warn(`Employee "${name}" sets "orgRoot", which is ignored; approval authority follows "reportsTo", and the portal COO is the fallback approver.`);
+        }
+        // An omitted engine/model is a binding default, not a hardcoded pair:
+        // the config default engine wins, then that engine's pinned model.
+        // Without a pinned model the engine CLI chooses its own default.
+        const engine = typeof data.engine === "string" && data.engine.trim()
+          ? data.engine.trim()
+          : (config?.engines.default ?? "claude");
+        const engineBlock = config
+          ? (config.engines as unknown as Record<string, { model?: string } | undefined>)[engine]
+          : undefined;
+        const model = typeof data.model === "string" && data.model.trim()
+          ? data.model.trim()
+          : engineBlock?.model;
+        const rawSkills: unknown = data.skills;
+        const skillNames: string[] | undefined = Array.isArray(rawSkills)
+          ? [...new Set(rawSkills.filter((s: unknown): s is string => typeof s === "string").map((s) => s.trim()).filter(Boolean))]
+          : undefined;
+        if (skillNames && skillNames.length > 0) {
+          const installed = (installedSkills ??= installedSkillNames());
+          const unknown = skillNames.filter((skill) => !installed.has(skill));
+          if (unknown.length > 0) {
+            logger.warn(`Employee "${name}" lists skill(s) that are not installed and will be ignored: ${unknown.join(", ")}`);
+          }
+        }
         const employee: Employee = {
           name: data.name,
           displayName: data.displayName || data.name,
+          title: typeof data.title === "string" && data.title.trim() ? data.title.trim() : undefined,
+          role: typeof data.role === "string" && data.role.trim()
+            ? data.role.trim().slice(0, 64)
+            : "general",
           department:
             data.department || path.basename(path.dirname(fullPath)),
-          rank: data.rank || "employee",
-          engine: data.engine || "claude",
-          model: data.model || "sonnet",
+          engine,
+          model,
           persona: data.persona,
           emoji: typeof data.emoji === "string" ? data.emoji : undefined,
           cliFlags: Array.isArray(data.cliFlags) ? data.cliFlags : undefined,
           effortLevel: typeof data.effortLevel === "string" ? data.effortLevel : undefined,
           alwaysNotify: typeof data.alwaysNotify === "boolean" ? data.alwaysNotify : true,
           reportsTo: data.reportsTo ?? undefined,
+          skills: skillNames,
           mcp: data.mcp ?? undefined,
           // GRS-017e: per-employee jinn-toolset override (force-on pilot /
           // force-off). Boolean-checked like the other optional flags — the
@@ -110,65 +125,6 @@ export function scanOrg(config?: JinnConfig): Map<string, Employee> {
   return registry;
 }
 
-/**
- * Find the YAML file for an employee by name.
- * Searches the current instance's org directory recursively.
- */
-function findEmployeeYamlPath(name: string): string | undefined {
-  const orgDir = path.join(resolveJinnHome(), "org");
-  if (!fs.existsSync(orgDir)) return undefined;
-
-  return walkEmployeeYamls(orgDir, (fullPath) => {
-    try {
-      const raw = fs.readFileSync(fullPath, "utf-8");
-      const data = yaml.load(raw) as any;
-      if (data?.name === name) return fullPath;
-    } catch {
-      // skip unreadable files
-    }
-    return undefined;
-  });
-}
-
-/** Fields of an employee YAML that may be mutated via the update API.
- *  `name` is intentionally excluded — it is the immutable identity/lookup key. */
-export interface EmployeeUpdate {
-  displayName?: string;
-  department?: string;
-  rank?: Employee["rank"];
-  engine?: string;
-  model?: string;
-  effortLevel?: string | null;
-  persona?: string;
-  reportsTo?: string | string[];
-  cliFlags?: string[];
-  alwaysNotify?: boolean;
-  /** Emoji icon. null clears it; the UI falls back to a name-hashed mark. */
-  emoji?: string | null;
-}
-
-/** The set of YAML keys the update path is allowed to write. `name` is never here. */
-const WRITABLE_FIELDS = [
-  "displayName",
-  "department",
-  "rank",
-  "engine",
-  "model",
-  "effortLevel",
-  "persona",
-  "reportsTo",
-  "cliFlags",
-  "alwaysNotify",
-  "emoji",
-] as const;
-
-const VALID_RANKS: ReadonlyArray<Employee["rank"]> = [
-  "executive",
-  "manager",
-  "senior",
-  "employee",
-];
-
 export interface EmployeeUpdateResult {
   ok: boolean;
   updates?: EmployeeUpdate;
@@ -181,7 +137,7 @@ export interface EmployeeUpdateResult {
  *  - `name` (immutable) and any key not in WRITABLE_FIELDS
  *  - empty/whitespace displayName or persona (an empty persona makes scanOrg drop
  *    the employee — G3)
- *  - an invalid rank enum
+ *  - unknown skill names, or a malformed skills list
  *  - an unknown engine, or a model/effortLevel invalid for the *resulting* engine
  *  - wrong-typed cliFlags / alwaysNotify / reportsTo
  *
@@ -232,13 +188,47 @@ export function validateEmployeeUpdate(
       updates[key] = v;
     }
   }
-
-  // --- rank enum ---
-  if (body.rank !== undefined) {
-    if (typeof body.rank !== "string" || !VALID_RANKS.includes(body.rank as Employee["rank"])) {
-      return { ok: false, error: `invalid rank "${String(body.rank)}" (valid: ${VALID_RANKS.join(", ")})` };
+  if (body.title !== undefined) {
+    if (body.title === null) {
+      updates.title = null;
+    } else if (typeof body.title !== "string" || !body.title.trim()) {
+      return { ok: false, error: "title must be a non-empty string or null" };
+    } else {
+      updates.title = body.title;
     }
-    updates.rank = body.rank as Employee["rank"];
+  }
+
+  // --- role (free text; `ceo` names the org root when it has no manager) ---
+  if (body.role !== undefined) {
+    if (body.role === null) {
+      updates.role = null;
+    } else if (typeof body.role !== "string" || !body.role.trim() || body.role.trim().length > 64) {
+      return { ok: false, error: "role must be a non-empty string of at most 64 characters, or null" };
+    } else {
+      updates.role = body.role.trim();
+    }
+  }
+
+  // --- skills (installed directory names under $JINN_HOME/skills) ---
+  if (body.skills !== undefined) {
+    if (body.skills === null) {
+      updates.skills = null;
+    } else {
+      const v = body.skills;
+      if (
+        !Array.isArray(v) ||
+        v.length > 64 ||
+        v.some((entry) => typeof entry !== "string" || !entry.trim() || entry.length > 128)
+      ) {
+        return { ok: false, error: "skills must be an array of at most 64 installed skill names" };
+      }
+      const skills = [...new Set((v as string[]).map((entry) => entry.trim()))];
+      const unknown = skills.filter((name) => !installedSkillNames().has(name));
+      if (unknown.length > 0) {
+        return { ok: false, error: `unknown skill(s): ${unknown.join(", ")} (installed skills are directories under $JINN_HOME/skills)` };
+      }
+      updates.skills = skills;
+    }
   }
 
   // --- engine (must exist in the registry) ---
@@ -347,51 +337,6 @@ export function validateEmployeeUpdate(
   }
 
   return { ok: true, updates };
-}
-
-/**
- * Update an employee's YAML file by read-merging the provided writable fields.
- * Only keys in WRITABLE_FIELDS are written; `name` is never touched (immutable).
- * Untouched YAML fields are preserved. Returns true on success, false if the
- * employee's YAML can't be found/parsed. Validate with validateEmployeeUpdate first.
- */
-export function updateEmployeeYaml(
-  name: string,
-  updates: EmployeeUpdate,
-): boolean {
-  let filePath = findEmployeeYamlPath(name);
-  const systemEmployee = isSystemEmployeeName(name);
-  if (!filePath && !systemEmployee) return false;
-
-  if (!filePath) {
-    const systemDir = path.join(resolveJinnHome(), "org", "system");
-    fs.mkdirSync(systemDir, { recursive: true });
-    filePath = path.join(systemDir, `${name}.yaml`);
-    fs.writeFileSync(filePath, yaml.dump({ name }, { lineWidth: -1 }), "utf-8");
-  }
-
-  try {
-    const raw = fs.readFileSync(filePath, "utf-8");
-    const data = yaml.load(raw) as Record<string, unknown>;
-    if (!data || typeof data !== "object") return false;
-
-    const fields = systemEmployee ? SYSTEM_EMPLOYEE_OVERRIDE_FIELDS : WRITABLE_FIELDS;
-    for (const key of fields) {
-      const value = (updates as Record<string, unknown>)[key];
-      if (value === null) {
-        delete data[key];
-      } else if (value !== undefined) {
-        data[key] = value;
-      }
-    }
-    // `name` is immutable — never write or rename it, even if present in `updates`.
-
-    fs.writeFileSync(filePath, yaml.dump(data, { lineWidth: -1 }), "utf-8");
-    return true;
-  } catch (err) {
-    logger.warn(`Failed to update employee YAML for ${name}: ${err}`);
-    return false;
-  }
 }
 
 export function extractMention(

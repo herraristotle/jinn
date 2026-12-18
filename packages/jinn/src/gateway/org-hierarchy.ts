@@ -1,12 +1,5 @@
 import type { Employee, OrgNode, OrgWarning, OrgHierarchy } from "../shared/types.js";
 
-const RANK_PRIORITY: Record<string, number> = {
-  executive: 0,
-  manager: 1,
-  senior: 2,
-  employee: 3,
-};
-
 export function getPrimaryParent(
   reportsTo: string | string[] | undefined,
 ): string | undefined {
@@ -36,6 +29,16 @@ export function isOrgAncestor(
   return false;
 }
 
+/**
+ * Resolve the org graph from explicit `reportsTo` edges.
+ *
+ * There is no implicit parenting. `root` is the employee with `role: ceo` and
+ * no `reportsTo`; without one the portal COO is the fallback approval target.
+ * A non-CEO employee with no manager is a top-level employee, not the root.
+ * Being root is not authority: a CEO decides through the routed target or its
+ * reports subtree, exactly like any manager. Multiple CEO roots are ambiguous,
+ * so the first by name wins and the rest are reported as warnings.
+ */
 export function resolveOrgHierarchy(
   registry: Map<string, Employee>,
 ): OrgHierarchy {
@@ -46,24 +49,7 @@ export function resolveOrgHierarchy(
     return { root: null, nodes: {}, sorted: [], warnings: [] };
   }
 
-  // Step 1: Find root
-  const executives = [...registry.values()]
-    .filter((e) => e.rank === "executive")
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  let rootName: string | null = null;
-  if (executives.length > 0) {
-    rootName = executives[0].name;
-    for (let i = 1; i < executives.length; i++) {
-      warnings.push({
-        employee: executives[i].name,
-        type: "multiple_executives",
-        message: `Multiple executives found. "${executives[i].name}" is not the primary root; "${rootName}" was chosen.`,
-      });
-    }
-  }
-
-  // Step 2: Resolve explicit reportsTo
+  // Step 1: explicit reportsTo only.
   for (const [name, emp] of registry) {
     const primary = getPrimaryParent(emp.reportsTo);
     if (primary === undefined) continue;
@@ -78,27 +64,7 @@ export function resolveOrgHierarchy(
     parentMap.set(name, primary);
   }
 
-  // Step 3: Smart defaults for unresolved
-  for (const [name, emp] of registry) {
-    if (parentMap.has(name)) continue;
-    if (name === rootName) { parentMap.set(name, null); continue; }
-
-    const deptMembers = [...registry.values()].filter(
-      (m) => m.department === emp.department && m.name !== name,
-    );
-    const empRank = RANK_PRIORITY[emp.rank] ?? 3;
-    const candidates = deptMembers
-      .filter((m) => (RANK_PRIORITY[m.rank] ?? 3) < empRank)
-      .sort((a, b) => {
-        const rankDiff = (RANK_PRIORITY[a.rank] ?? 3) - (RANK_PRIORITY[b.rank] ?? 3);
-        if (rankDiff !== 0) return rankDiff;
-        return a.name.localeCompare(b.name);
-      });
-
-    parentMap.set(name, candidates.length > 0 ? candidates[0].name : null);
-  }
-
-  // Step 4: Cycle detection
+  // Step 2: Cycle detection.
   for (const [name] of registry) {
     const visited = new Set<string>();
     let current: string | null = name;
@@ -118,7 +84,7 @@ export function resolveOrgHierarchy(
     }
   }
 
-  // Step 5: Cross-department check
+  // Step 3: Cross-department check.
   for (const [name, emp] of registry) {
     const parent = parentMap.get(name);
     if (parent === null || parent === undefined) continue;
@@ -135,7 +101,7 @@ export function resolveOrgHierarchy(
     }
   }
 
-  // Step 6: Compute directReports, depth, chain, sorted
+  // Step 4: Compute directReports, depth, chain, sorted.
   const nodes: Record<string, OrgNode> = {};
   const childrenMap = new Map<string, string[]>();
 
@@ -178,8 +144,36 @@ export function resolveOrgHierarchy(
       if (deptCmp !== 0) return deptCmp;
       return a.localeCompare(b);
     });
+  // The root is the designated CEO, not merely a top-level employee. A CEO
+  // that still declares reportsTo is a manager in someone else's tree, not
+  // the root; name that instead of silently picking it.
+  const ceoRoots = [...registry.values()]
+    .filter((employee) => employee.system !== true && employee.role === "ceo")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const ceo of ceoRoots) {
+    const manager = getPrimaryParent(ceo.reportsTo);
+    if (manager !== undefined) {
+      warnings.push({
+        employee: ceo.name,
+        type: "ceo_not_root",
+        message: '"' + ceo.name + '" has role "ceo" but also reports to "' + manager + '"; a root CEO must declare no reportsTo.',
+        ref: manager,
+      });
+    }
+  }
+  const rootCandidates = ceoRoots.filter((ceo) => getPrimaryParent(ceo.reportsTo) === undefined);
+  const rootName: string | null = rootCandidates[0]?.name ?? null;
+  if (rootCandidates.length > 1) {
+    warnings.push({
+      employee: rootCandidates[0].name,
+      type: "multiple_ceo_roots",
+      message: 'Multiple root CEOs (' + rootCandidates.map((ceo) => '"' + ceo.name + '"').join(', ') + '); "' + rootCandidates[0].name + '" is the deterministic root.',
+    });
+  }
 
-  const queue: string[] = [...rootNodes];
+  const queue: string[] = rootName
+    ? [rootName, ...rootNodes.filter((name) => name !== rootName)]
+    : [...rootNodes];
   while (queue.length > 0) {
     const name = queue.shift()!;
     sorted.push(name);

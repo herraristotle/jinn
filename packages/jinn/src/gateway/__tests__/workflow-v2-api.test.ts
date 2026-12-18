@@ -450,7 +450,7 @@ describe("Workflow v2 canonical API", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-workflow-event-api-"));
     const database = openWorkflowDatabase(path.join(root, "workflows.db"));
     const repository = new WorkflowRepository(database);
-    const employee: Employee = { name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+    const employee: Employee = { name: "worker", displayName: "Worker", department: "platform",
       engine: "test-engine", model: "model-a", effortLevel: "high", persona: "Executes work." };
     const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "model-a", effortMechanism: "codex-config",
       models: [{ id: "model-a", label: "Model A", supportsEffort: true, effortLevels: ["high"] }] } };
@@ -522,7 +522,7 @@ describe("Workflow v2 canonical API", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-workflow-attempt-api-"));
     const database = openWorkflowDatabase(path.join(root, "workflows.db"));
     const repository = new WorkflowRepository(database);
-    const employee: Employee = { name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+    const employee: Employee = { name: "worker", displayName: "Worker", department: "platform",
       engine: "test-engine", model: "model-a", effortLevel: "high", persona: "Executes work." };
     const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "model-a", effortMechanism: "codex-config",
       models: [{ id: "model-a", label: "Model A", supportsEffort: true, effortLevels: ["high"] }] } };

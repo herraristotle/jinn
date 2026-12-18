@@ -18,11 +18,11 @@ process.env.JINN_HOME = COO_GATE_HOME;
 fs.mkdirSync(path.join(COO_GATE_HOME, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(COO_GATE_HOME, "org", "platform-manager.yaml"),
-  "name: platform-manager\ndisplayName: Platform Manager\ndepartment: platform\nrank: manager\nengine: codex\nmodel: gpt-5.5\npersona: Generic route-test manager.\n",
+  "name: platform-manager\ndisplayName: Platform Manager\ndepartment: platform\nengine: codex\nmodel: gpt-5.5\npersona: Generic route-test manager.\n",
 );
 fs.writeFileSync(
   path.join(COO_GATE_HOME, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Generic route-test worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nreportsTo: platform-manager\nengine: codex\nmodel: gpt-5.5\npersona: Generic route-test worker.\n",
 );
 
 export function makeRes() {

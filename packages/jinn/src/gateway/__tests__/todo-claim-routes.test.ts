@@ -15,7 +15,6 @@ fs.writeFileSync(
     "name: claim-worker",
     "displayName: Claim Worker",
     "department: platform",
-    "rank: employee",
     "engine: codex",
     "model: gpt-5.6-sol",
     "persona: Completes bounded route work",

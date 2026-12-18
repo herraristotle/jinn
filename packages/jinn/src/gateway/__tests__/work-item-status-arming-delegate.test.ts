@@ -29,11 +29,11 @@ process.env.JINN_HOME = tmp;
 fs.mkdirSync(path.join(tmp, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(tmp, "org", "platform-delegate.yaml"),
-  "name: platform-delegate\ndisplayName: Platform Delegate\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\npersona: Generic route-test delegate.\n",
+  "name: platform-delegate\ndisplayName: Platform Delegate\ndepartment: platform\nengine: codex\nmodel: default\npersona: Generic route-test delegate.\n",
 );
 fs.writeFileSync(
   path.join(tmp, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
 );
 
 type Api = typeof import("../api.js");

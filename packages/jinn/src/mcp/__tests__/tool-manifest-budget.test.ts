@@ -184,10 +184,14 @@ const ATTESTED = {
   // the last of the restated enums and duplicated field lists. So the ceiling
   // moves by the remaining 64 and Pi sits ON it again. As before: the next
   // addition to this surface has to buy its room before it spends any.
-  rpc: { tokens: 5551, sha256: "38c8d571742952c0f18538a248ba382890ce27013c6f6ccb6e23c87ce89e920e" },
-  pi: { tokens: 6072, sha256: "6550e55e90a92778fd96031126f3b485b1f8b1f939911445e6d4a8d084ba1b25" },
-  openai: { tokens: 5762, sha256: "08338610f923005449889331f6159417661f2e6054b80448007db9a07d78eb47" },
-} as const;
+  // Reattested for the rank removal on `find_employees`/`get_employee` (org
+  // model): the `rank` filter, its two prose mentions, and the `rank` row field
+  // left the surface. It buys 4 tokens back on each wrapper rather than spending
+  // any — the ceiling does not move, and Pi sits 4 under it.
+  rpc: { tokens: 5547, sha256: "1cc512250d5d35d636eff34598db566e75673035f81fe389cca0bf3b5c10ca4c" },
+  pi: { tokens: 6068, sha256: "7da835837df404dbab63d63cb0763f61d7879fd335c1ce8949dfe546ecb92659" },
+  openai: { tokens: 5758, sha256: "ceb6657348567a88a56dd43367b4ef0f4a7338e038db24606f7ffec483dfb422" },
+ } as const;
 
 type TokenizerLoader = () => Promise<[{ Tiktoken: typeof import("js-tiktoken/lite").Tiktoken }, { default: typeof import("js-tiktoken/ranks/o200k_base").default }]>;
 const loadPinnedTokenizer: TokenizerLoader = () => Promise.all([

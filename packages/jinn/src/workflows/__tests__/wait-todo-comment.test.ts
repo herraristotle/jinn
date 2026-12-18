@@ -26,7 +26,7 @@ let migrations: Migrations;
 let repositoryModule: Repository;
 let serviceModule: Service;
 
-const employee: Employee = { name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+const employee: Employee = { name: "worker", displayName: "Worker", department: "platform",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work." };
 const models: ModelRegistry = { "test-engine": { name: "test-engine", available: true, defaultModel: "test-model",
   effortMechanism: "codex-config", models: [{ id: "test-model", label: "Test", supportsEffort: true, effortLevels: ["high"] }] } };

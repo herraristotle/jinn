@@ -11,7 +11,7 @@ import type { JsonValue } from "../model.js";
  *  out of the suite so the suite stays about the loop. */
 
 export const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete work.",
 };
 

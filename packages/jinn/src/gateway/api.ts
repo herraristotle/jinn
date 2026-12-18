@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
 import type { GatewayEmit } from "../shared/gateway-events.js";
-import type { ChatBlockEnvelope, DelegatedActivity, Employee, Engine, JinnConfig, JsonObject, Session } from "../shared/types.js";
+import type { ChatBlockEnvelope, DelegatedActivity, Employee, Engine, JinnConfig, JsonObject, ModelRegistry, Session } from "../shared/types.js";
 import { isInterruptibleEngine, reportsTurnProgress, STRUCTURED_MESSAGE_BODY_MAX_CHARS } from "../shared/types.js";
 import { resolveStaleChatPolicy } from "../shared/stale-chat.js";
 export { compactEmployeeRole } from "../shared/employee-role.js";
@@ -21,6 +21,7 @@ import {
   refreshPiModels,
 } from "../shared/models.js";
 import { withEngineHealth } from "../shared/engine-health.js";
+import { getEngineAdapter } from "../engines/registry.js";
 import { validateNewSessionSelection, validateSessionPatch } from "../sessions/session-patch.js";
 import { buildDelegatedActivityIndex } from "../sessions/delegated-activity.js";
 import { maybeRevertEngineOverride, type SessionManager } from "../sessions/manager.js";
@@ -220,7 +221,7 @@ import {
 } from "../work-items/attachments.js";
 import { readWriteOrigin, writeDetail, WRITE_ORIGIN_HEADER } from "../work-items/origin.js";
 import { authorizeActingAsOperator, resolveArmingDelegate, workItemActor, type WorkItemCaller } from "./work-item-arming.js";
-import { authorizeAgentWorkItemStatus, authorizeWorkItemOwnerManagerOrRoot, ownsWorkItem } from "./work-item-authority.js";
+import { authorizeAgentWorkItemStatus, authorizeWorkItemOwnerOrManager, ownsWorkItem } from "./work-item-authority.js";
 import { fullWorkItemPayload, openWorkItemPayload, workItemPagePayload } from "./work-item-payload.js";
 import { listDepartmentsWithCounts } from "../work-items/departments.js";
 import { parseStatusUpdateFields } from "./work-item-status-fields.js";
@@ -238,7 +239,8 @@ import {
 import { resolveApprovalDecisionAuthority, resolveRootApprovalTarget, type ApprovalDecisionAuthorityOptions } from "./approval-authority.js";
 import { approvalGateClass } from "./workflow-todo-binding.js";
 import { orgRegistry } from "./org-registry.js";
-import { TODO_DISPATCHER_NAME } from "./system-employees.js";
+import { resolveOrgHierarchy, isOrgAncestor } from "./org-hierarchy.js";
+import { TODO_DISPATCHER_NAME, isSystemEmployeeName } from "./system-employees.js";
 import { claimTodoForDelegation, claimTodoForDispatch } from "./todo-claim.js";
 import {
   hasSupportedTodoEditContentEncoding,
@@ -265,6 +267,15 @@ import {
   type TailscaleServeMapping,
 } from "../instances/access.js";
 import { isLoopback, validateHookPost } from "./hook-endpoint.js";
+import {
+  allowsUnauthenticatedMutation,
+  FORWARDED_REQUEST_HEADERS,
+  isPublicIdentifiedCallerRoute,
+  isSameOriginBrowserRequest,
+  parseRequestAuthority,
+  PROXIED_OPERATOR_AUTH_ERROR,
+  requestHeaderValues,
+} from "./request-authority.js";
 import {
   authenticateGatewayRequest,
   authCookieHeaders,
@@ -703,176 +714,6 @@ function withActivityReceipt<T extends Record<string, unknown>>(body: T, activit
   return activityReceiptId ? { ...body, activityReceiptId } : body;
 }
 
-const FORWARDED_REQUEST_HEADERS = new Set([
-  "forwarded",
-  "via",
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-port",
-  "x-forwarded-proto",
-  "x-real-ip",
-]);
-
-export const PROXIED_OPERATOR_AUTH_ERROR =
-  "operator authentication failed: this request reached the gateway through a proxy " +
-  "(forwarded headers present) but the gateway has no auth configured, so it cannot be trusted as the operator. " +
-  "Enable gateway auth (gateway.authRequired: true) and pair your device; same-origin operator trust does not apply to proxied requests.";
-
-type RequestAuthority = { hostname: string; port: number };
-
-function requestHeaderValues(req: Pick<HttpRequest, "headers" | "rawHeaders">, name: string): string[] {
-  const lowerName = name.toLowerCase();
-  if (Array.isArray(req.rawHeaders) && req.rawHeaders.length > 0) {
-    const values: string[] = [];
-    for (let index = 0; index < req.rawHeaders.length; index += 2) {
-      if (req.rawHeaders[index]?.toLowerCase() === lowerName) values.push(req.rawHeaders[index + 1] ?? "");
-    }
-    return values;
-  }
-  const raw = req.headers[lowerName];
-  if (Array.isArray(raw)) return raw;
-  return typeof raw === "string" ? [raw] : [];
-}
-
-function singleRequestHeader(req: Pick<HttpRequest, "headers" | "rawHeaders">, name: string): string | undefined {
-  const values = requestHeaderValues(req, name);
-  if (values.length !== 1) return undefined;
-  const value = values[0];
-  return value === value.trim() && value.length > 0 ? value : undefined;
-}
-
-function parseRequestAuthority(req: Pick<HttpRequest, "headers" | "rawHeaders">): RequestAuthority | undefined {
-  const raw = singleRequestHeader(req, "host");
-  if (!raw || raw.length > 255 || !/^[\x21-\x7e]+$/.test(raw) || /[%/@\\?#,]/.test(raw)) return undefined;
-
-  let hostname: string;
-  let rawPort: string | undefined;
-  if (raw.startsWith("[")) {
-    const match = /^\[([0-9a-f:.]+)\](?::([0-9]+))?$/i.exec(raw);
-    if (!match) return undefined;
-    hostname = match[1].toLowerCase();
-    rawPort = match[2];
-  } else {
-    const match = /^([a-z0-9._-]+)(?::([0-9]+))?$/i.exec(raw);
-    if (!match) return undefined;
-    hostname = match[1].toLowerCase();
-    rawPort = match[2];
-  }
-  if (!hostname || hostname.startsWith(".") || hostname.endsWith(".") || hostname.includes("..")) return undefined;
-
-  const port = rawPort === undefined ? 80 : Number(rawPort);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) return undefined;
-  try {
-    const parsed = new URL(`http://${raw}`);
-    if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) return undefined;
-  } catch {
-    return undefined;
-  }
-  return { hostname, port };
-}
-
-function isLoopbackAuthorityHost(hostname: string): boolean {
-  return isLoopback(hostname)
-    || hostname === "::1"
-    || hostname === "localhost"
-    || hostname.endsWith(".localhost");
-}
-
-function authorityMatchesListener(authority: RequestAuthority, localAddress: string, localPort: number): boolean {
-  if (authority.port !== localPort) return false;
-  if (authority.hostname === "localhost" || authority.hostname.endsWith(".localhost")) return true;
-  const normalizedLocalAddress = localAddress.toLowerCase().replace(/^::ffff:/, "");
-  return authority.hostname === normalizedLocalAddress;
-}
-
-function originMatchesAuthority(origin: string, authority: RequestAuthority): boolean {
-  try {
-    const parsed = new URL(origin);
-    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const port = parsed.port ? Number(parsed.port) : 80;
-    return parsed.protocol === "http:"
-      && !parsed.username
-      && !parsed.password
-      && parsed.origin !== "null"
-      && hostname === authority.hostname
-      && port === authority.port;
-  } catch {
-    return false;
-  }
-}
-
-function originMatchesLoopbackViteProxy(
-  req: Pick<HttpRequest, "headers" | "rawHeaders">,
-  origin: string,
-  authority: RequestAuthority,
-): boolean {
-  try {
-    const parsed = new URL(origin);
-    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (parsed.protocol !== "http:"
-      || parsed.username
-      || parsed.password
-      || parsed.origin === "null"
-      || !isLoopbackAuthorityHost(hostname)
-      || hostname !== authority.hostname) return false;
-
-    // Vite's loopback changeOrigin proxy rewrites Host to the gateway listener
-    // while preserving the browser-facing Origin and Referer ports. Require both
-    // browser headers to agree on that exact loopback origin; forwarding headers,
-    // external origins, non-loopback sockets, and auth-enabled gateways have
-    // already failed closed above.
-    const referer = singleRequestHeader(req, "referer");
-    return !!referer && new URL(referer).origin === parsed.origin;
-  } catch {
-    return false;
-  }
-}
-
-export function isSameOriginBrowserRequest(
-  req: Pick<HttpRequest, "headers" | "rawHeaders" | "socket">,
-  config: Pick<JinnConfig, "gateway">,
-): boolean {
-  if (shouldRequireGatewayAuth(config)) return false;
-  const socket = req.socket;
-  if (!socket || !isLoopback(socket.remoteAddress) || !isLoopback(socket.localAddress)) return false;
-  if (typeof socket.localPort !== "number") return false;
-  if ([...FORWARDED_REQUEST_HEADERS].some((name) => requestHeaderValues(req, name).length > 0)) return false;
-
-  const authority = parseRequestAuthority(req);
-  if (!authority
-    || !isLoopbackAuthorityHost(authority.hostname)
-    || !authorityMatchesListener(authority, socket.localAddress!, socket.localPort)) return false;
-
-  const fetchSite = singleRequestHeader(req, "sec-fetch-site");
-  const fetchMode = singleRequestHeader(req, "sec-fetch-mode");
-  const fetchDest = singleRequestHeader(req, "sec-fetch-dest");
-  const upgrade = singleRequestHeader(req, "upgrade")?.toLowerCase();
-  const expectedMode = upgrade === "websocket" ? "websocket" : "cors";
-  if (fetchSite !== "same-origin" || fetchMode !== expectedMode || fetchDest !== "empty") return false;
-
-  const origins = requestHeaderValues(req, "origin");
-  if (origins.length > 1 || (upgrade === "websocket" && origins.length !== 1)) return false;
-  return origins.length === 0
-    || originMatchesAuthority(origins[0], authority)
-    || (upgrade !== "websocket" && originMatchesLoopbackViteProxy(req, origins[0], authority));
-}
-
-function isPublicIdentifiedCallerRoute(method: string, pathname: string): boolean {
-  // Public liveness/bootstrap: safe summary used to discover whether the gateway is up.
-  if (method === "GET" && pathname === "/api/status") return true;
-  return false;
-}
-
-function allowsUnauthenticatedMutation(method: string, pathname: string): boolean {
-  if (method !== "POST") return false;
-  return pathname === "/api/auth/bootstrap"
-    || pathname === "/api/auth/pairing-challenges"
-    || pathname === "/api/auth/pairing-codes"
-    || pathname === "/api/auth/pair"
-    || pathname === "/api/auth/logout"
-    || pathname === "/api/internal/hook";
-}
-
 function rejectUnverifiedIdentifiedApiCaller(req: HttpRequest, res: ServerResponse, method: string, pathname: string, context: ApiContext): boolean {
   if (isPublicIdentifiedCallerRoute(method, pathname)) return false;
   const identity = resolveScopedWriteCallerIdentity(req, context);
@@ -953,7 +794,10 @@ function requireCallbackRecoveryAuthority(req: HttpRequest, res: ServerResponse,
   if (identity.kind === "session") {
     const session = getSession(identity.callerId);
     const employee = session?.employee ? orgRegistry(context.getConfig()).get(session.employee) : undefined;
-    if (employee?.rank === "manager" || employee?.rank === "executive") return true;
+    if (employee) {
+      const hierarchy = resolveOrgHierarchy(orgRegistry(context.getConfig()));
+      if ((hierarchy.nodes[employee.name]?.directReports.length ?? 0) > 0) return true;
+    }
   }
   json(res, { error: "Callback recovery diagnostics require operator or manager authority" }, 403);
   return false;
@@ -1037,8 +881,6 @@ function findApprovalKeysDeep(value: unknown, path = 'body', found: string[] = [
   return found;
 }
 
-
-
 /**
  * The refusal for a session trying to mint a child that IS the employee-
  * hierarchy root, or undefined when the spawn is fine.
@@ -1050,7 +892,7 @@ function findApprovalKeysDeep(value: unknown, path = 'body', found: string[] = [
  * The operator surface is unrestricted: it already holds the authority the
  * impersonation would be reaching for.
  *
- * Only an `employee` root can be impersonated. With no executive at the top,
+ * Only an `employee` root can be impersonated. With no CEO at the top,
  * `resolveRootApprovalTarget()` answers with a virtual root whose name belongs to
  * no employee — the spawn route already collapses that name to a plain session —
  * so there is nothing to claim and nothing is refused.
@@ -1061,7 +903,6 @@ function spawnAsRootRefusal(caller: CallerIdentity, employeeName: string | null 
   if (root?.kind !== "employee" || employeeName !== root.name) return undefined;
   return `a session cannot run work as "${root.name}", the employee-hierarchy root, because that identity carries operator-delegated authority; request an approval or escalate the Todo to the root instead of running as it`;
 }
-
 
 function levenshtein(a: string, b: string): number {
   const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -1249,6 +1090,22 @@ function workspaceView(instance: Instance, options: {
     current: options.current,
     switchUrl: workspaceUrl(options.switchUrl),
   };
+}
+
+/**
+ * The resolved registry says what each engine serves; the adapter registry owns
+ * what the engine is called and which `engines.<name>` keys it exposes. Merge
+ * the adapter half in at the API boundary so a client can render an engine's
+ * card from data instead of a table of per-engine special cases.
+ */
+function engineRegistry(config: JinnConfig): ModelRegistry {
+  const resolved = withEngineHealth(getModelRegistry(config));
+  return Object.fromEntries(Object.entries(resolved).map(([name, entry]) => {
+    const adapter = getEngineAdapter(name);
+    return [name, adapter
+      ? { ...entry, label: adapter.label, configFields: adapter.configFields, capabilities: adapter.capabilities }
+      : entry];
+  })) as ModelRegistry;
 }
 
 export async function handleApiRequest(
@@ -2745,7 +2602,7 @@ export async function handleApiRequest(
         current.assignee === null &&
         caller.session.employee === assignee;
       if (!explicitSelfClaim) {
-        const authorized = authorizeWorkItemOwnerManagerOrRoot(caller, current, "assign");
+        const authorized = authorizeWorkItemOwnerOrManager(caller, current, "assign");
         if (!authorized.ok) return json(res, { error: authorized.error }, authorized.status);
       }
       try {
@@ -2784,7 +2641,7 @@ export async function handleApiRequest(
       const cascade = body.cascade === true;
       const item = getWorkItem(params.id);
       if (!item) return notFound(res);
-      const authorized = authorizeWorkItemOwnerManagerOrRoot(caller, item, "archive");
+      const authorized = authorizeWorkItemOwnerOrManager(caller, item, "archive");
       if (!authorized.ok) return json(res, { error: authorized.error }, authorized.status);
       try {
         const archived = archiveWorkItem(params.id, workItemActor(caller), {
@@ -2827,7 +2684,7 @@ export async function handleApiRequest(
         return json(res, { error: `Todo ${item.id} is ${item.status} and cannot be dispatched` }, 409);
       }
       if (caller.kind === "session") {
-        const authorized = authorizeWorkItemOwnerManagerOrRoot(caller, item, "dispatch");
+        const authorized = authorizeWorkItemOwnerOrManager(caller, item, "dispatch");
         if (!authorized.ok) return json(res, { error: authorized.error }, authorized.status);
       }
 
@@ -3436,7 +3293,7 @@ export async function handleApiRequest(
       const linkedOwner = caller.kind === "session" && ownsWorkItem(caller.session, item, listSessionsByWorkItem(item.id));
       const authorized = linkedOwner
         ? { ok: true as const }
-        : authorizeWorkItemOwnerManagerOrRoot(caller, item, "request approval on");
+        : authorizeWorkItemOwnerOrManager(caller, item, "request approval on");
       if (!authorized.ok) return json(res, { error: authorized.error }, authorized.status);
       if (target) {
         const roster = orgRegistry(context.getConfig());
@@ -3678,8 +3535,6 @@ export async function handleApiRequest(
       if (!employeeName && !engineParam) {
         return badRequest(res, "employee or engine is required — delegate to a named employee (GET /api/org lists them) or to a bare engine");
       }
-      const delegateAsRoot = spawnAsRootRefusal(delegationCaller, employeeName);
-      if (delegateAsRoot) return json(res, { error: delegateAsRoot }, 403);
       let attachments: string[] | undefined;
       if (body.attachments !== undefined) {
         if (!Array.isArray(body.attachments) || body.attachments.length > 20) {
@@ -3706,6 +3561,42 @@ export async function handleApiRequest(
         delegateEmployee = roster.get(employeeName);
         if (!delegateEmployee) {
           return badRequest(res, `unknown employee "${employeeName}" — GET /api/org lists valid employees`);
+        }
+
+        // Refused before the peer policy looks at the line: escalating to the
+        // root goes through an approval, never through a minted child that
+        // carries the root's operator-delegated authority in two hops.
+        const delegateAsRoot = spawnAsRootRefusal(delegationCaller, employeeName);
+        if (delegateAsRoot) return json(res, { error: delegateAsRoot }, 403);
+
+        // Peer-assignment policy: a session may assign work only along a line it
+        // already holds — its own employee name, its management chain upward or
+        // downward, the hierarchy root, or anyone when either side is a system
+        // employee. The Todo Dispatcher's entire job is picking arbitrary
+        // employees and it reports to no one, so that bypass is load-bearing,
+        // not a loophole. A session with no employee is unscoped: it has no org
+        // position, so there is no peer relationship it could violate. Operator
+        // callers carry the operator's own unrestricted authority. A lateral or
+        // cousin pair with no reportsTo path in either direction is refused
+        // here — before the mint, so a rejected delegation records nothing.
+        if (delegationCaller.kind === "session") {
+          const callerEmployee = delegatorSession?.employee;
+          if (callerEmployee) {
+            const callerIsSystem = isSystemEmployeeName(callerEmployee) || roster.get(callerEmployee)?.system === true;
+            const targetIsSystem = isSystemEmployeeName(employeeName) || delegateEmployee.system === true;
+            if (callerEmployee !== employeeName && !callerIsSystem && !targetIsSystem) {
+              const hierarchy = resolveOrgHierarchy(roster);
+              const onTheManagementLine =
+                hierarchy.root === callerEmployee ||
+                isOrgAncestor(hierarchy, callerEmployee, employeeName) ||
+                isOrgAncestor(hierarchy, employeeName, callerEmployee);
+              if (!onTheManagementLine) {
+                return json(res, {
+                  error: `peer-assignment policy: "${callerEmployee}" may not delegate to "${employeeName}" — a session may assign work only to itself, its own manager or reports, the hierarchy root, or a system employee`,
+                }, 403);
+              }
+            }
+          }
         }
       }
       const employeeDefaults = delegateEmployee
@@ -3768,7 +3659,7 @@ export async function handleApiRequest(
             || workItem.sourceRef?.startsWith(`delegate:${delegationCaller.callerId}:`);
           const authorized = callerCreated
             ? { ok: true as const }
-            : authorizeWorkItemOwnerManagerOrRoot(
+            : authorizeWorkItemOwnerOrManager(
                 { kind: "session", callerId: delegationCaller.callerId, session: callerSession },
                 workItem,
                 "delegate",
@@ -4499,7 +4390,7 @@ export async function handleApiRequest(
     // when no `models:` block is configured.
     if (method === "GET" && pathname === "/api/engines") {
       const config = context.getConfig();
-      return json(res, { default: config.engines.default, engines: withEngineHealth(getModelRegistry(config)) });
+      return json(res, { default: config.engines.default, engines: engineRegistry(config) });
     }
 
     // POST /api/engines/refresh — re-run dynamic model discovery and return the
@@ -4516,7 +4407,7 @@ export async function handleApiRequest(
         refreshHermesModels(config),
       ]);
       context.emit("engines:updated", {});
-      return json(res, { default: config.engines.default, engines: withEngineHealth(getModelRegistry(config)) });
+      return json(res, { default: config.engines.default, engines: engineRegistry(config) });
     }
 
     // GET /api/engine-limits — live/snapshot quota windows and static capability

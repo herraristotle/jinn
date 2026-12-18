@@ -4,7 +4,6 @@ import { surfaceManagerVisibility, type ManagerVisibilityDeps } from "../manager
 
 function employee(
   name: string,
-  rank: Employee["rank"],
   reportsTo?: string,
 ): Employee {
   return {
@@ -14,7 +13,6 @@ function employee(
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
       .join(" "),
     department: name === "org-root" ? "operations" : "platform",
-    rank,
     engine: "codex",
     model: "test-model",
     persona: `${name} test persona`,
@@ -23,10 +21,10 @@ function employee(
 }
 
 const roster = new Map<string, Employee>([
-  ["org-root", employee("org-root", "executive")],
-  ["team-lead", employee("team-lead", "manager", "org-root")],
-  ["worker", employee("worker", "employee", "team-lead")],
-  ["peer", employee("peer", "senior", "team-lead")],
+  ["org-root", employee("org-root")],
+  ["team-lead", employee("team-lead", "org-root")],
+  ["worker", employee("worker", "team-lead")],
+  ["peer", employee("peer", "team-lead")],
 ]);
 
 function session(id: string, owner: string, overrides: Partial<Session> = {}): Session {

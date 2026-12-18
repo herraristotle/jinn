@@ -6,7 +6,11 @@ import type { Employee, JinnConfig } from "../../../shared/types.js";
 import { TALK_BRIEF_BUDGET_CHARS, buildStandingBrief } from "../brief.js";
 
 /** Invented names throughout: this file ships to strangers. */
-function employee(name: string, department: string, rank: Employee["rank"], reportsTo?: string): Employee {
+function employee(
+  name: string,
+  department: string,
+  options: { title?: string; reportsTo?: string } = {},
+): Employee {
   return {
     name,
     displayName: name
@@ -14,11 +18,11 @@ function employee(name: string, department: string, rank: Employee["rank"], repo
       .map((word) => word[0]!.toUpperCase() + word.slice(1))
       .join(" "),
     department,
-    rank,
     engine: "codex",
     model: "test-model",
     persona: "",
-    ...(reportsTo === undefined ? {} : { reportsTo }),
+    ...(options.title === undefined ? {} : { title: options.title }),
+    ...(options.reportsTo === undefined ? {} : { reportsTo: options.reportsTo }),
   };
 }
 
@@ -30,15 +34,15 @@ function configOf(portal?: JinnConfig["portal"]): Pick<JinnConfig, "portal"> {
   return { portal };
 }
 
-/** Two departments, a manager and two reports — a small real org. */
+/** Two departments, a root and a report — a small real org. */
 const SMALL_ORG = [
-  employee("atlas-lead", "logistics", "manager"),
-  employee("beacon-router", "logistics", "senior", "atlas-lead"),
-  employee("cobalt-analyst", "research", "senior"),
+  employee("atlas-lead", "logistics", { title: "Logistics Lead" }),
+  employee("beacon-router", "logistics", { reportsTo: "atlas-lead" }),
+  employee("cobalt-analyst", "research", { title: "Research Analyst" }),
 ];
 
-/** `count` employees spread evenly over `departments`, each department led by a
- *  manager the rest report to. */
+/** `count` employees spread evenly over `departments`, each department led by an
+ *  employee the rest report to. */
 function largeOrg(count: number, departments: number): Employee[] {
   const people: Employee[] = [];
   for (let index = 0; index < count; index += 1) {
@@ -46,8 +50,8 @@ function largeOrg(count: number, departments: number): Employee[] {
     const lead = `lead-${index % departments}`;
     people.push(
       index < departments
-        ? employee(lead, department, "manager")
-        : employee(`member-${index}`, department, index % 3 === 0 ? "senior" : "employee", lead),
+        ? employee(lead, department, { title: `${department} lead` })
+        : employee(`member-${index}`, department, { reportsTo: lead }),
     );
   }
   return people;
@@ -73,6 +77,21 @@ describe("what the brief tells the orb before anyone speaks", () => {
     // The two are told apart, not just both mentioned.
     expect(brief.text).toContain("It is not a Todo");
     for (const one of SMALL_ORG) expect(brief.text).toContain(one.name);
+    expect(brief.text).toContain("Atlas Lead (atlas-lead) — Logistics Lead");
+    expect(brief.text).toContain("Beacon Router (beacon-router), reports to atlas-lead");
+  });
+
+  it("orders each department by hierarchy depth, then name", () => {
+    const org = [
+      employee("zulu-lead", "ops", { title: "Ops Lead" }),
+      employee("bravo-ic", "ops", { reportsTo: "zulu-lead" }),
+      employee("alpha-ic", "ops", { reportsTo: "zulu-lead" }),
+    ];
+    const brief = buildStandingBrief(configOf(), registryOf(org));
+
+    const ops = brief.text.slice(brief.text.indexOf("ops:"));
+    expect(ops.indexOf("zulu-lead")).toBeLessThan(ops.indexOf("alpha-ic"));
+    expect(ops.indexOf("alpha-ic")).toBeLessThan(ops.indexOf("bravo-ic"));
   });
 
   it("names the company and the Todo prefix its own config derives, not a compiled-in one", () => {
@@ -118,15 +137,23 @@ describe("staying inside the budget as the org grows", () => {
   });
 
   it("summarizes the roster of a sixty-person org rather than dropping the doctrine", () => {
-    const brief = buildStandingBrief(configOf(), registryOf(largeOrg(60, 8)));
+    const org = [
+      ...largeOrg(60, 8),
+      employee("chair", "company", { title: "Chair" }),
+    ];
+    const brief = buildStandingBrief(configOf(), registryOf(org));
 
     expect(brief.text.length).toBeLessThanOrEqual(TALK_BRIEF_BUDGET_CHARS);
-    expect(brief.rosterLevel).not.toBe("full");
+    expect(brief.rosterLevel).toBe("summary");
+    expect(brief.text).toContain("unit-0 (8) — lead-0");
+    // A department with no manager and no single org root names its headcount
+    // but cannot promote a peer to "lead" just to fill the row.
+    expect(brief.text).toContain("company (1)");
     expectDoctrineIntact(brief.text);
   });
 
   it("falls all the way to headcounts for a three-hundred-person org", () => {
-    const brief = buildStandingBrief(configOf(), registryOf(largeOrg(300, 30)));
+    const brief = buildStandingBrief(configOf(), registryOf(largeOrg(300, 300)));
 
     expect(brief.rosterLevel).toBe("counts");
     expect(brief.text.length).toBeLessThanOrEqual(TALK_BRIEF_BUDGET_CHARS);
@@ -135,8 +162,8 @@ describe("staying inside the budget as the org grows", () => {
   });
 
   it("never spends doctrine on roster: the ladder only ever steps down", () => {
-    const levels = [3, 60, 300].map(
-      (count) => buildStandingBrief(configOf(), registryOf(largeOrg(count, Math.max(2, count / 10)))).rosterLevel,
+    const levels = [[3, 2], [60, 8], [300, 300]].map(
+      ([count, departments]) => buildStandingBrief(configOf(), registryOf(largeOrg(count, departments))).rosterLevel,
     );
 
     expect(levels).toEqual(["full", "summary", "counts"]);

@@ -28,7 +28,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-continuation-vertical-"
 process.env.JINN_HOME = home;
 
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "platform", rank: "employee",
+  name: "worker", displayName: "Worker", department: "platform",
   engine: "claude", model: "opus", effortLevel: "high", persona: "Do the work.",
 };
 const config = {

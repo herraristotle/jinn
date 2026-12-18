@@ -12,7 +12,6 @@ const lead: Employee = {
   name: "platform-lead",
   displayName: "Platform Lead",
   department: "platform",
-  rank: "manager",
   engine: "codex",
   model: "test-model",
   persona: "You are the platform delivery lead.",

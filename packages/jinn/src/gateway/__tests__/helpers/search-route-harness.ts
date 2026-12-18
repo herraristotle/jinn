@@ -27,11 +27,11 @@ export const HOME = home;
 fs.mkdirSync(path.join(home, "org", "platform"), { recursive: true });
 fs.writeFileSync(
   path.join(home, "org", "platform", "jinn-dev.yaml"),
-  "name: jinn-dev\ndisplayName: Platform Engineer\ndepartment: platform\nrank: senior\nengine: codex\nmodel: default\npersona: Keeps the zephyr pipeline healthy.\n",
+  "name: jinn-dev\ndisplayName: Platform Engineer\ndepartment: platform\nengine: codex\nmodel: default\npersona: Keeps the zephyr pipeline healthy.\n",
 );
 fs.writeFileSync(
   path.join(home, "org", "platform", "second-dev.yaml"),
-  "name: second-dev\ndisplayName: Second Engineer\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
+  "name: second-dev\ndisplayName: Second Engineer\ndepartment: platform\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
 );
 
 fs.mkdirSync(path.join(home, "cron"), { recursive: true });

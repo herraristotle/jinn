@@ -1,9 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, vi, type Mock } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
-import type { ServerResponse } from "node:http";
 import {
   ACTIVITY_OPERATION_HEADER,
   ACTIVITY_TOOL_HEADER,
@@ -13,6 +10,21 @@ import {
   TOOL_CALL_HEADER_VALUE,
   ensureSessionCapability,
 } from "../../mcp/identity.js";
+import {
+  call,
+  createEmployeeSession,
+  createOperatorSession,
+  emittedEvents,
+  engineRuns,
+  initDelegationsRoute,
+  managerVisibilityRequests,
+  reg,
+  setEngineAvailable,
+  store,
+  teardownDelegationsRoute,
+  tmpHome,
+  workItemCount,
+} from "./delegations-route-setup.js";
 
 // linkSession is wrapped in a passthrough spy so the codex-review finding-1
 // regression can inject a failure BETWEEN spawn and link (crash-window proof).
@@ -42,214 +54,8 @@ vi.mock("../../work-items/store.js", async (importOriginal) => {
  *      delegates parentless; explicit body.parentSessionId wins.
  */
 
-// Isolated home for registry DB + org dir. Set BEFORE the dynamic api import.
-const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "jinn-delegations-route-"));
-process.env.JINN_HOME = tmpHome;
-const dbModule = await import("../../shared/db.js");
-
-// A real employee for the employee-path assertions (scanOrg requires name+persona).
-fs.mkdirSync(path.join(tmpHome, "org"), { recursive: true });
-fs.writeFileSync(
-  path.join(tmpHome, "org", "qa-emp.yaml"),
-  ["name: qa-emp", "displayName: QA Employee", "department: qa", "rank: employee", "reportsTo: qa-manager", "engine: codex", "model: gpt-5.5", "persona: QA employee for route tests", ""].join("\n"),
-);
-fs.writeFileSync(
-  path.join(tmpHome, "org", "qa-manager.yaml"),
-  ["name: qa-manager", "displayName: QA Manager", "department: qa", "rank: manager", "reportsTo: org-root", "engine: codex", "model: gpt-5.5", "persona: QA manager for route tests", ""].join("\n"),
-);
-fs.writeFileSync(
-  path.join(tmpHome, "org", "org-root.yaml"),
-  ["name: org-root", "displayName: Org Root", "department: operations", "rank: executive", "engine: codex", "model: gpt-5.5", "persona: Root coordinator for route tests", ""].join("\n"),
-);
-// GRS-017f: an employee whose CONFIGURED model this gateway doesn't register
-// (only gpt-5.5 is known for codex here) — the misconfig the clear error targets.
-fs.writeFileSync(
-  path.join(tmpHome, "org", "stale-emp.yaml"),
-  ["name: stale-emp", "department: qa", "engine: codex", "model: legacy-sonnet", "persona: employee pinned to an unregistered model", ""].join("\n"),
-);
-fs.writeFileSync(
-  path.join(tmpHome, "org", "codex-model-emp.yaml"),
-  ["name: codex-model-emp", "department: platform", "engine: codex", "model: gpt-5.6-sol", "persona: Employee pinned to a Codex-only model", ""].join("\n"),
-);
-
-type Api = typeof import("../api.js");
-type Reg = typeof import("../../sessions/registry.js");
-type Store = typeof import("../../work-items/store.js");
-let api: Api;
-let reg: Reg;
-let store: Store;
-const processFetch = globalThis.fetch;
-const routeFetchStub = vi.fn().mockResolvedValue({ ok: true });
-
-function makeRes() {
-  let status = 200;
-  const chunks: Buffer[] = [];
-  const res = {
-    writeHead(s: number) {
-      status = s;
-      return this;
-    },
-    setHeader() {
-      return this;
-    },
-    end(buf?: Buffer | string) {
-      if (buf) chunks.push(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
-    },
-  } as unknown as ServerResponse;
-  return {
-    res,
-    get status() {
-      return status;
-    },
-    get body() {
-      const raw = Buffer.concat(chunks).toString("utf-8");
-      try {
-        return JSON.parse(raw);
-      } catch {
-        return raw;
-      }
-    },
-  };
-}
-
-// Engine availability is a per-test switch: flipping it OFF is the spawn-failure
-// injection the mint-before-spawn ordering test needs.
-let engineAvailable = true;
-// Every engine.run invocation is captured so tests can assert what the web
-// dispatch path actually hands the engine (the identity-stamped resolvedMcp).
-const engineRuns: Array<Record<string, unknown>> = [];
-const emittedEvents: Array<{ event: string; payload: any }> = [];
-const engineStub = {
-  name: "stub",
-  run: async (opts: Record<string, unknown>) => {
-    // Snapshot the DB link AT TURN START — the codex finding-1 pin: the work
-    // item ↔ session link must already be durable when the worker runs.
-    const row = dbModule
-      .initDb()
-      .prepare("SELECT work_item_id FROM sessions WHERE id = ?")
-      .get(String(opts.sessionId)) as { work_item_id: string | null } | undefined;
-    engineRuns.push({ ...opts, workItemIdAtRunStart: row?.work_item_id ?? null });
-    return { result: "ok" };
-  },
-  isAlive: () => false,
-  kill: () => {},
-  killAll: () => {},
-};
-const queueStub = {
-  // Unlike the 017a harness (which never runs enqueued turns), this suite
-  // EXECUTES them: the identity-seam tests must observe what runWebSession
-  // hands engine.run. The engine itself is still the stub above.
-  enqueue: async (_key: string, fn: () => Promise<void>) => {
-    await fn();
-  },
-  clearCancelled: () => {},
-  clearQueue: () => {},
-  pauseQueue: () => {},
-  resumeQueue: () => {},
-  getPendingCount: () => 0,
-  getTransportState: (_key: string, status: string) => status,
-};
-const apiCtx = {
-  // mcp.gateway enabled so the dispatch path resolves the builtin jinn server —
-  // the identity-seam test below asserts the session id is stamped onto it. The
-  // codex engine mapping must exist for runWebSession to reach engine.run.
-  getConfig: () => ({
-    gateway: {},
-    engines: {
-      default: "claude",
-      claude: { bin: "claude", model: "opus" },
-      codex: { bin: "codex", model: "gpt-5.5" },
-    },
-    models: {
-      claude: { default: "opus", models: [{ id: "opus" }] },
-      codex: {
-        default: "gpt-5.5",
-        models: [{ id: "gpt-5.5" }, { id: "gpt-5.6-sol" }],
-      },
-    },
-    sessions: {},
-    mcp: { gateway: { enabled: true } },
-  }),
-  connectors: new Map(),
-  startTime: Date.now(),
-  gatewayAuthToken: "test-token",
-  emit: (event: string, payload: unknown) => emittedEvents.push({ event, payload }),
-  sessionManager: {
-    getEngines: () => new Map(),
-    getEngine: () => (engineAvailable ? engineStub : undefined),
-    getQueue: () => queueStub,
-  },
-} as unknown as import("../api.js").ApiContext;
-
-async function call(
-  method: string,
-  urlPath: string,
-  body?: unknown,
-  headers: Record<string, string> = {},
-): Promise<{ status: number; body: any }> {
-  const payload = body !== undefined ? [Buffer.from(JSON.stringify(body))] : [];
-  const req = Object.assign(Readable.from(payload), {
-    method,
-    url: urlPath,
-    headers: { host: "localhost", "content-type": "application/json", authorization: "Bearer test-token", ...headers },
-  });
-  const cap = makeRes();
-  await api.handleApiRequest(req as unknown as Parameters<Api["handleApiRequest"]>[0], cap.res, apiCtx);
-  return { status: cap.status, body: cap.body };
-}
-
-async function createOperatorSession(prompt: string): Promise<string> {
-  const resp = await call("POST", "/api/sessions", { prompt, engine: "codex" });
-  expect(resp.status).toBe(201);
-  return resp.body.id as string;
-}
-
-function createEmployeeSession(employee: string, suffix: string): string {
-  return reg.createSession({
-    engine: "codex",
-    source: "web",
-    sourceRef: `web:${employee}:${suffix}`,
-    sessionKey: `web:${employee}:${suffix}`,
-    connector: "web",
-    employee,
-    prompt: `${employee} coordination session`,
-    title: `${employee} coordination`,
-  }).id;
-}
-
-function managerVisibilityRequests(fetchSpy: ReturnType<typeof vi.fn>, managerSessionId: string) {
-  return fetchSpy.mock.calls.filter(([url, opts]) => {
-    if (url !== `http://127.0.0.1:7777/api/sessions/${managerSessionId}/message`) return false;
-    const body = JSON.parse(opts.body);
-    return body.role === "notification" && body.meta?.kind === "manager-visibility";
-  });
-}
-
-function workItemCount(): number {
-  return store.listWorkItems().length;
-}
-
-beforeAll(async () => {
-  // This route dispatches fire-and-forget parent/manager callbacks. Keep the
-  // route suite fully in-process: no callback may inherit the process fetch and
-  // contact an installed gateway while the test harness is running.
-  globalThis.fetch = routeFetchStub as unknown as typeof fetch;
-  api = await import("../api.js");
-  reg = await import("../../sessions/registry.js");
-  store = await import("../../work-items/store.js");
-  // GRS-017e-fix: jinn attachment requires the armed-ok smoke gate (unarmed
-  // fails closed). A booted gateway arms it at boot; this suite drives the
-  // dispatch path without a boot, so arm it here — the identity-seam tests
-  // below assert the jinn server (with the stamped session id) reaches the
-  // engine, which needs a positive attach decision.
-  const { setJinnAttachGate } = await import("../../mcp/attachment.js");
-  setJinnAttachGate({ ok: true });
-});
-
-afterAll(async () => {
-  await new Promise((resolve) => setImmediate(resolve));
-  globalThis.fetch = processFetch;
-});
+beforeAll(initDelegationsRoute);
+afterAll(teardownDelegationsRoute);
 
 describe("POST /api/delegations — the transaction (happy paths)", () => {
   it("notifies the IC manager exactly once for a skip-level delegation and still dispatches to the IC", async () => {
@@ -883,7 +689,7 @@ describe("POST /api/delegations — body shape guard (codex review finding 2)", 
 
 describe("POST /api/delegations — mint-before-spawn ordering (the GRS-003b-2b contract)", () => {
   it("a spawn failure preserves the minted OPEN intent: no session row, no orphan, recoverable item", async () => {
-    engineAvailable = false;
+    setEngineAvailable(false);
     try {
       const sessionsBefore = reg.listSessions().length;
       const resp = await call("POST", "/api/delegations", { engine: "codex", task: "doomed chore", title: "doomed" });
@@ -897,7 +703,7 @@ describe("POST /api/delegations — mint-before-spawn ordering (the GRS-003b-2b 
       expect(reg.listSessionsByWorkItem(item.id)).toHaveLength(0); // zero linked attempts
       expect(reg.listSessions().length).toBe(sessionsBefore); // no orphaned session row
     } finally {
-      engineAvailable = true;
+      setEngineAvailable(true);
     }
   });
 });
@@ -1007,9 +813,10 @@ describe("POST /api/delegations — fail-closed tool identity (codex finding 2)"
 /* A session that can mint a child whose employee IS the org root holds that
  * root's operator-delegated authority in two hops. Both routes that mint a
  * session refuse it; the operator surface, which already holds that authority,
- * does not change. */
+ * does not change. The root under test is the designated CEO (role: ceo, no
+ * reportsTo) — the employee `resolveRootApprovalTarget()` resolves. */
 describe("spawn/delegate as the employee-hierarchy root", () => {
-  const rootYaml = path.join(tmpHome, "org", "org-root.yaml");
+  const rootYaml = path.join(tmpHome, "org", "ceo-emp.yaml");
 
   function sessionHeaders(sessionId: string): Record<string, string> {
     return {
@@ -1020,8 +827,8 @@ describe("spawn/delegate as the employee-hierarchy root", () => {
   }
 
   it.each([
-    ["POST", "/api/sessions", { prompt: "arm it", employee: "org-root" }],
-    ["POST", "/api/delegations", { employee: "org-root", task: "arm it", title: "arm it" }],
+    ["POST", "/api/sessions", { prompt: "arm it", employee: "ceo-emp" }],
+    ["POST", "/api/delegations", { employee: "ceo-emp", task: "arm it", title: "arm it" }],
   ] as const)("refuses an employee session %s %s and names what to do instead", async (method, route, body) => {
     const caller = createEmployeeSession("qa-emp", `as-root-${route.replace(/\W/g, "")}`);
     const before = workItemCount();
@@ -1029,16 +836,16 @@ describe("spawn/delegate as the employee-hierarchy root", () => {
     const resp = await call(method, route, body, sessionHeaders(caller));
 
     expect(resp.status).toBe(403);
-    expect(String(resp.body.error)).toMatch(/cannot run work as "org-root", the employee-hierarchy root/);
+    expect(String(resp.body.error)).toMatch(/cannot run work as "ceo-emp", the employee-hierarchy root/);
     expect(String(resp.body.error)).toMatch(/request an approval or escalate the Todo/);
     expect(workItemCount()).toBe(before);
   });
 
   it("still lets the operator surface spawn as the root", async () => {
-    const resp = await call("POST", "/api/sessions", { prompt: "operator arms it", employee: "org-root" });
+    const resp = await call("POST", "/api/sessions", { prompt: "operator arms it", employee: "ceo-emp" });
 
     expect(resp.status).toBe(201);
-    expect(reg.getSession(resp.body.id)).toMatchObject({ employee: "org-root" });
+    expect(reg.getSession(resp.body.id)).toMatchObject({ employee: "ceo-emp" });
   });
 
   it("leaves an employee session's spawn as any non-root employee alone", async () => {
@@ -1050,8 +857,9 @@ describe("spawn/delegate as the employee-hierarchy root", () => {
     expect(reg.getSession(resp.body.id)).toMatchObject({ employee: "qa-emp", parentSessionId: caller });
   });
 
-  // With no executive in the org the root resolves VIRTUAL — a name no employee
-  // holds — so there is nothing to impersonate and the guard refuses nothing.
+  // With no CEO at the top the approval root resolves VIRTUAL — a name no
+  // employee holds — so there is nothing to impersonate and the guard refuses
+  // nothing. org-root.yaml (no role) does not qualify as an employee root.
   it("refuses nothing when the org has no employee at its top", async () => {
     const saved = fs.readFileSync(rootYaml, "utf-8");
     fs.rmSync(rootYaml);
@@ -1072,3 +880,76 @@ describe("spawn/delegate as the employee-hierarchy root", () => {
     }
   });
 });
+
+describe("POST /api/delegations — peer-assignment policy (a session assigns only along its own line)", () => {
+  function delegateFrom(caller: string, employee: string) {
+    return call(
+      "POST",
+      "/api/delegations",
+      { employee, task: `Hand ${employee} a bounded brief.`, title: `policy ${employee}` },
+      { [CALLER_SESSION_HEADER]: caller, [CALLER_SESSION_CAPABILITY_HEADER]: ensureSessionCapability(caller) },
+    );
+  }
+
+  it("allows downward delegation along the management line", async () => {
+    const caller = createEmployeeSession("qa-manager", "policy-downward");
+    const resp = await delegateFrom(caller, "qa-emp");
+    expect(resp.status).toBe(201);
+    expect(resp.body.employee).toBe("qa-emp");
+  });
+
+  it("allows upward escalation to the caller's own manager", async () => {
+    const caller = createEmployeeSession("qa-emp", "policy-upward");
+    const resp = await delegateFrom(caller, "qa-manager");
+    expect(resp.status).toBe(201);
+    expect(resp.body.employee).toBe("qa-manager");
+  });
+
+  it("refuses lateral delegation with a 403 naming the rule and both employees, minting nothing", async () => {
+    const caller = createEmployeeSession("qa-manager", "policy-lateral");
+    const before = workItemCount();
+    const resp = await delegateFrom(caller, "peer-emp");
+    expect(resp.status).toBe(403);
+    expect(String(resp.body.error)).toMatch(/peer-assignment policy/);
+    expect(String(resp.body.error)).toContain("qa-manager");
+    expect(String(resp.body.error)).toContain("peer-emp");
+    expect(workItemCount()).toBe(before);
+  });
+
+  it("lets a system employee delegate to anyone — the Todo Dispatcher's bypass", async () => {
+    const dispatcher = createEmployeeSession("todo-dispatcher", "policy-system-caller");
+    const resp = await delegateFrom(dispatcher, "peer-emp");
+    expect(resp.status).toBe(201);
+    expect(resp.body.employee).toBe("peer-emp");
+  });
+
+  it("lets any employee delegate to a system employee", async () => {
+    const caller = createEmployeeSession("qa-manager", "policy-system-target");
+    const resp = await delegateFrom(caller, "todo-dispatcher");
+    expect(resp.status).toBe(201);
+    expect(resp.body.employee).toBe("todo-dispatcher");
+  });
+
+  it("lets the hierarchy root delegate to anyone", async () => {
+    const root = createEmployeeSession("ceo-emp", "policy-root");
+    const resp = await delegateFrom(root, "peer-emp");
+    expect(resp.status).toBe(201);
+    expect(resp.body.employee).toBe("peer-emp");
+  });
+
+  it("leaves operator callers unrestricted", async () => {
+    const resp = await call("POST", "/api/delegations", {
+      employee: "peer-emp",
+      task: "Operator brief for an unrelated peer.",
+      title: "policy operator",
+    });
+    expect(resp.status).toBe(201);
+    expect(resp.body.employee).toBe("peer-emp");
+  });
+});
+
+/* Root status grants no authority over SPAWNING — a child spawned as the
+ * employee at the top of the tree is an ordinary spawn. It does grant the
+ * peer-assignment bypass in POST /api/delegations: the designated root
+ * (role: ceo, no reportsTo) may delegate laterally by standing, which is what
+ * the "hierarchy root" allowance in the policy test above exercises. */

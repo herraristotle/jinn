@@ -25,7 +25,6 @@ const employee: Employee = {
   name: "worker",
   displayName: "Worker",
   department: "operations",
-  rank: "employee",
   engine: "test-engine",
   model: "test-model",
   effortLevel: "high",

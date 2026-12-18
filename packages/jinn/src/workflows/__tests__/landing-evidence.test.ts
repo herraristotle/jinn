@@ -24,7 +24,7 @@ import { endRequirementIssues } from "../validation.js";
 const MERGED = "a5a56ba8c0ffee1234567890abcdef1234567890";
 const PHANTOM = "0123456789abcdef0123456789abcdef01234567";
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete the task.",
 };
 const models: ModelRegistry = {

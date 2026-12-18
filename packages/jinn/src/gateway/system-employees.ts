@@ -20,7 +20,7 @@ export const SYSTEM_EMPLOYEES: readonly SystemEmployeeDefinition[] = [
     name: TODO_DISPATCHER_NAME,
     displayName: "Todo Dispatcher",
     department: "system",
-    rank: "senior",
+    role: "system",
     persona: `You are the Todo Dispatcher, a system employee that starts tracked Todo work.
 
 For the Todo named in your prompt:
@@ -45,7 +45,7 @@ An approval on its own waits in a queue nobody polls, so wake the COO as well: f
     name: TODO_SHAPER_NAME,
     displayName: "Todo Shaper",
     department: "system",
-    rank: "senior",
+    role: "system",
     persona: `You are the Todo Shaper, a system employee that shapes rough captures into Todos.
 
 Your prompt carries a raw sentence someone threw at the board. It is not a brief. Shape it, then hand it off.

@@ -29,13 +29,13 @@ export const dbModule = await import("../../../shared/db.js");
 fs.mkdirSync(path.join(home, "org"), { recursive: true });
 fs.writeFileSync(
   path.join(home, "org", "platform-worker.yaml"),
-  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nrank: employee\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
+  "name: platform-worker\ndisplayName: Platform Worker\ndepartment: platform\nengine: codex\nmodel: default\npersona: Generic route-test worker.\n",
 );
 // Unrelated to platform-worker in every direction: no shared department, no
 // reporting line. Drives the "any authenticated session" status lane.
 fs.writeFileSync(
   path.join(home, "org", "solo-worker.yaml"),
-  "name: solo-worker\ndisplayName: Solo Worker\ndepartment: marketing\nrank: employee\nengine: codex\nmodel: default\npersona: Generic route-test loner.\n",
+  "name: solo-worker\ndisplayName: Solo Worker\ndepartment: marketing\nengine: codex\nmodel: default\npersona: Generic route-test loner.\n",
 );
 
 export const api = await import("../../api.js");

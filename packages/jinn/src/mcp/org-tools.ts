@@ -11,7 +11,7 @@ import { assertBoundCaller, gatewayGet, JinnMcpToolError, type JinnMcpContext, t
  *
  * Contract (012d-0 admission rules): deterministic wrappers over the org read
  * routes. `find_employees` is a deterministic AND-filter on DECLARED
- * fields (department / rank / engine) — it never ranks "fit"; judging which
+ * fields (department / engine) — it never ranks "fit"; judging which
  * matching employee suits a task is the calling engine's job over the returned
  * list (no LLM inside tools).
  */
@@ -21,7 +21,8 @@ interface OrgEmployeeRecord {
   displayName?: string;
   department?: string;
   role?: string;
-  rank?: string;
+  summary?: string;
+  title?: string;
   engine?: string;
   model?: string;
   parentName?: string | null;
@@ -49,7 +50,8 @@ function summarize(e: OrgEmployeeRecord): Record<string, unknown> {
     displayName: e.displayName,
     department: e.department,
     role: e.role,
-    rank: e.rank,
+    summary: e.summary,
+    title: e.title,
     engine: e.engine,
     reportsTo: e.parentName ?? null,
     directReports: e.directReports ?? [],
@@ -93,7 +95,7 @@ export function buildOrgTools(): JinnMcpTool[] {
       const { status, body } = await gatewayGet(ctx, `/api/org/employees/${encodeURIComponent(name)}`);
       if (status === 404) {
         throw new JinnMcpToolError(
-          `employee "${name}" not found. Discover valid slugs with find_employees (filter by department/rank/engine) or list_employees.`,
+          `employee "${name}" not found. Discover valid slugs with find_employees (filter by department/engine) or list_employees.`,
         );
       }
       if (status >= 400) throw new JinnMcpToolError(`getting employee "${name}" failed (HTTP ${status})`);
@@ -106,25 +108,24 @@ export function buildOrgTools(): JinnMcpTool[] {
 
   const findEmployees: JinnMcpTool = {
     name: "find_employees",
-    description: "Returns compact rows with role, not full personas; call get_employee for finalists.",
+    description: "Returns compact rows with role and a summary, not full personas; call get_employee for finalists.",
     inputSchema: {
       type: "object",
       properties: {
         department: { type: "string" },
-        rank: { type: "string" },
         engine: { type: "string" },
       },
     },
     handler: async (args, ctx) => {
       assertBoundCaller(ctx);
-      const filters: Array<{ field: "department" | "rank" | "engine"; value: string }> = [];
-      for (const field of ["department", "rank", "engine"] as const) {
+      const filters: Array<{ field: "department" | "engine"; value: string }> = [];
+      for (const field of ["department", "engine"] as const) {
         const v = optionalString(args, field);
         if (v !== undefined) filters.push({ field, value: v.toLowerCase() });
       }
       if (filters.length === 0) {
         throw new JinnMcpToolError(
-          "pass at least one filter (department, rank, engine) — for the whole roster use list_employees.",
+          "pass at least one filter (department, engine) — for the whole roster use list_employees.",
         );
       }
       const employees = await fetchOrgEmployees(ctx);

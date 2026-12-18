@@ -25,10 +25,9 @@ import { getPackageVersion } from "../shared/version.js";
 import { deriveTodoIdPrefix } from "../work-items/id.js";
 import {
   deriveTemplateMaterializationInputs,
-  materializeTemplateBytes,
   materializeTemplateContent,
-  type TemplateMaterializationInputs,
 } from "../shared/template-materialization.js";
+import { copyTemplateDir } from "./copy-template.js";
 
 const GREEN = "\x1b[32m";
 const YELLOW = "\x1b[33m";
@@ -89,45 +88,6 @@ function ensureFile(filePath: string, content: string): boolean {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, content, "utf-8");
   return true;
-}
-
-/**
- * Recursively copy template directory contents into dest, skipping files that already exist.
- * Applies template placeholder replacements to .md and .yaml files.
- * Returns list of created file paths.
- */
-function copyTemplateDir(
-  srcDir: string,
-  destDir: string,
-  materialization?: TemplateMaterializationInputs,
-): string[] {
-  const created: string[] = [];
-  if (!fs.existsSync(srcDir)) return created;
-
-  fs.mkdirSync(destDir, { recursive: true });
-
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-  for (const entry of entries) {
-    const srcPath = path.join(srcDir, entry.name);
-    const destPath = path.join(destDir, entry.name);
-
-    if (entry.isDirectory()) {
-      created.push(...copyTemplateDir(srcPath, destPath, materialization));
-    } else if (entry.name === ".gitkeep") {
-      // skip .gitkeep — directory already created
-      continue;
-    } else if (!fs.existsSync(destPath)) {
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      if (materialization) {
-        const content = fs.readFileSync(srcPath);
-        fs.writeFileSync(destPath, materializeTemplateBytes(srcPath, content, materialization));
-      } else {
-        fs.copyFileSync(srcPath, destPath);
-      }
-      created.push(destPath);
-    }
-  }
-  return created;
 }
 
 /**

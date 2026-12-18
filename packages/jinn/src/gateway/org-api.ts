@@ -7,13 +7,15 @@ import { badRequest, json, matchRoute, notFound, type ParsedRoute } from "./rout
 import type { OrgNode } from "../shared/types.js";
 import type { ApiContext } from "./api.js";
 
-/** Wire shape for the org list: the persona is replaced by its compact role. */
+/** Wire shape for the org list: `persona` is replaced by a compact summary,
+ *  while `role` stays the machine role (so `ceo` survives the projection). */
 function employeeView(node: OrgNode): Record<string, unknown> {
-  const { persona, ...rest } = node.employee;
-  const role = compactEmployeeRole(persona);
+  const { persona, role: machineRole, ...rest } = node.employee;
+  const summary = compactEmployeeRole(persona);
   return {
     ...rest,
-    ...(role ? { role } : {}),
+    role: machineRole ?? "general",
+    ...(summary ? { summary } : {}),
     parentName: node.parentName,
     directReports: node.directReports,
     depth: node.depth,

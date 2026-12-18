@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer } from "ws";
 import type { GatewayEmit } from "../shared/gateway-events.js";
-import type { JinnConfig, Connector, Engine, SlackConnectorConfig, TelegramConnectorConfig, WhatsAppConnectorConfig } from "../shared/types.js";
+import type { JinnConfig, Connector, SlackConnectorConfig, TelegramConnectorConfig, WhatsAppConnectorConfig } from "../shared/types.js";
 import { loadConfig, normalizeClaudeEngineConfig } from "../shared/config.js";
 import {
   getModelRegistry,
@@ -21,19 +21,10 @@ import { interruptRunningSessionsForShutdown, resumeRestartInterruptedSessions }
 import { initDb } from "../shared/db.js";
 import { SessionManager, type RouteOptions } from "../sessions/manager.js";
 import { recoverSessionDeliveryStateOnStartup } from "../sessions/callbacks.js";
-import { InteractiveClaudeEngine } from "../engines/claude-interactive.js";
 import { enforcePtyIdleCap, PtyLifecycleManager, type PtyLifecycleOpts } from "../engines/pty-lifecycle.js";
-import { CodexEngine, startCodexSessionHomeSweeps } from "../engines/codex.js";
-import { CodexInteractiveEngine } from "../engines/codex-interactive.js";
-import { createAntigravityEnginePair } from "../engines/antigravity-runtime.js";
-import { PiEngine } from "../engines/pi.js";
-import { OmpEngine } from "../engines/omp.js";
-import { OpenCodeEngine } from "../engines/opencode.js";
-import { GrokEngine } from "../engines/grok.js";
-import { GrokInteractiveEngine } from "../engines/grok-interactive.js";
-import { HermesAcpEngine } from "../engines/hermes-acp.js";
-import { HermesInteractiveEngine } from "../engines/hermes-interactive.js";
-import type { PtyViewEngine } from "../engines/pty-view-engine.js";
+import { startCodexSessionHomeSweeps } from "../engines/codex.js";
+import { createRegisteredEngines, killRegisteredEngines } from "../engines/registry.js";
+import { requireInteractiveClaudeEngine } from "../engines/builtins.js";
 import { startBackgroundRefreshes } from "./background-refresh.js";
 import { HookRegistry } from "./hook-registry.js";
 import { writeGatewayInfo, readGatewayInfo, updateGatewayPtyPids, startupGatewayPids, gatewayBaseUrl } from "./gateway-info.js";
@@ -48,16 +39,18 @@ import { parseTodoApprovalRef } from "../workflows/todo-approval-ref.js";
 import { deciderAuthority } from "./workflow-decider-authority.js";
 import { workflowTodoDispatch, workflowTodoSessions } from "./workflow-todo-runs.js";
 import { workflowTodoApprovals, workflowTodoLifecycle } from "./workflow-todo-surface.js";
-import { seedTrust, cleanupSessionSettings } from "../shared/claude-settings.js";
+import { seedTrust } from "../shared/claude-settings.js";
 import { claudeJsonPath } from "../shared/home.js";
-import { GATEWAY_INFO_FILE, HOOK_RELAY_SCRIPT, JINN_HOME, CLAUDE_SETTINGS_DIR } from "../shared/paths.js";
+import { GATEWAY_INFO_FILE, HOOK_RELAY_SCRIPT, JINN_HOME } from "../shared/paths.js";
 import { enforceOwnerOnlyDirectory, pathIsOwnerOnly } from "../shared/owner-only.js";
-import { isSameOriginBrowserRequest, resumePendingWebQueueItems, sessionsHoldingEngineCapacity, type ApiContext } from "./api.js";
+import { resumePendingWebQueueItems, sessionsHoldingEngineCapacity, type ApiContext } from "./api.js";
+import { isSameOriginBrowserRequest } from "./request-authority.js";
 import { startTodoSweeps } from "./todo-sweeps.js";
 import { createGatewayRequestHandler } from "./request-handler.js";
 import { sessionCommGuards, LATERAL_MAX_HOPS } from "./session-comm-guards.js";
 import { rejectNonOperatorPtyUpgradeCaller, rejectUnverifiedIdentifiedUpgradeCaller } from "./upgrade-guards.js";
-import { cleanupMcpConfigFile, sweepOrphanMcpConfigFiles } from "../mcp/resolver.js";
+import { sweepOrphanMcpConfigFiles } from "../mcp/resolver.js";
+import { pruneExecutionStages } from "../shared/execution/index.js";
 import { startStatusReconciler } from "./status-reconciler.js";
 import { webTurnSurface } from "./web-session-dispatch.js";
 import { startSessionSchedulers } from "./session-schedulers.js";
@@ -421,6 +414,9 @@ export async function startGateway(
     const swept = sweepOrphanMcpConfigFiles(listSessions().map((s) => s.id));
     if (swept > 0) logger.info(`Swept ${swept} orphaned MCP config file(s)`);
   } catch { /* best-effort */ }
+  try {
+    pruneExecutionStages(new Set(listAllSessionIds()));
+  } catch { /* best-effort: a busy or read-only temp tree must not block boot */ }
   const recovered = recoverStaleSessions();
   if (recovered > 0) {
     logger.info(`Recovered ${recovered} stale session(s) — marked as "interrupted" for resume`);
@@ -559,25 +555,14 @@ export async function startGateway(
     logger.warn(`Failed to seed Claude trust: ${err instanceof Error ? err.message : err}`);
   }
 
-  // Orphan-PTY tracking spans all interactive engines.
-  // Declared as a hoisted function so the lifecycle callbacks below can reference
-  // the not-yet-constructed managers (only invoked later, on adopt/cleanup).
-  let codexLifecycle: PtyLifecycleManager | undefined;
-  let antigravityLifecycle: PtyLifecycleManager | undefined;
-  let grokLifecycle: PtyLifecycleManager | undefined;
-  let hermesLifecycle: PtyLifecycleManager | undefined;
+  // Orphan-PTY tracking spans every PTY lifecycle: createPtyLifecycle registers
+  // each one here, so adapters constructing their own managers inside the engine
+  // registry are covered without being named.
   const ptyLifecycles: PtyLifecycleManager[] = [];
   let enforcingGlobalIdleCap = false;
   function refreshPtyPids(): void {
     try {
-      const pids = [
-        ...claudeLifecycle.livePids(),
-        ...(codexLifecycle ? codexLifecycle.livePids() : []),
-        ...(antigravityLifecycle ? antigravityLifecycle.livePids() : []),
-        ...(grokLifecycle ? grokLifecycle.livePids() : []),
-        ...(hermesLifecycle ? hermesLifecycle.livePids() : []),
-      ];
-      updateGatewayPtyPids(GATEWAY_INFO_FILE, pids);
+      updateGatewayPtyPids(GATEWAY_INFO_FILE, ptyLifecycles.flatMap((lifecycle) => lifecycle.livePids()));
     } catch { /* best effort */ }
   }
   function enforceGlobalIdleCap(): void {
@@ -600,77 +585,25 @@ export async function startGateway(
     return lifecycle;
   }
 
-  const claudeLifecycle: PtyLifecycleManager = createPtyLifecycle({
-    onAdopt: () => refreshPtyPids(),
-    onCleanup: (id) => {
-      cleanupSessionSettings(CLAUDE_SETTINGS_DIR, id);
-      // The --mcp-config temp file stays on the PTY's command line for its whole
-      // life (a cold respawn re-reads it), so it dies with the PTY, not the turn.
-      cleanupMcpConfigFile(id);
-      hookRegistry.unregister(id);
-      refreshPtyPids();
-    },
+  // Every engine comes from one adapter registration (engines/builtins.ts):
+  // construction, /ws/pty membership and the shutdown kill list all read it, so
+  // adding an engine is a registration, not an edit to this file.
+  const registered = createRegisteredEngines({
+    config,
+    hookRegistry,
+    createPtyLifecycle,
+    onPtyActivity: refreshPtyPids,
   });
-  const interactiveClaudeEngine = new InteractiveClaudeEngine(claudeLifecycle, hookRegistry, {
-    autoApproveSafetyPrompts: claudeCfg.autoApproveSafetyPrompts,
-  });
-
-  // Codex has two modes: headless `codex exec --json` for chat/default work
-  // turns, and real `codex` TUI PTYs for the dashboard CLI view.
-  codexLifecycle = createPtyLifecycle({
-    onAdopt: () => refreshPtyPids(),
-    onCleanup: () => refreshPtyPids(),
-  });
-  const codexInteractiveEngine = new CodexInteractiveEngine(codexLifecycle);
-
-  // Antigravity mirrors Codex/Grok: supported stream-JSON print mode owns queued
-  // work turns, while a separate PTY instance backs the dashboard terminal.
-  antigravityLifecycle = createPtyLifecycle({
-    onAdopt: () => refreshPtyPids(),
-    onCleanup: () => refreshPtyPids(),
-  });
-  const { work: antigravityEngine, pty: antigravityInteractiveEngine } = createAntigravityEnginePair(antigravityLifecycle);
-  grokLifecycle = createPtyLifecycle({
-    onAdopt: () => refreshPtyPids(),
-    onCleanup: () => refreshPtyPids(),
-  });
-  const grokInteractiveEngine = new GrokInteractiveEngine(grokLifecycle);
-  hermesLifecycle = createPtyLifecycle({
-    onAdopt: () => refreshPtyPids(),
-    onCleanup: () => refreshPtyPids(),
-  });
-  const hermesInteractiveEngine = new HermesInteractiveEngine(hermesLifecycle);
-  const piEngine = new PiEngine();
-  const ompEngine = new OmpEngine();
-  const openCodeEngine = new OpenCodeEngine();
-  logger.info("Engines initialized: claude (interactive PTY), codex (headless + interactive PTY), antigravity (headless + interactive PTY), grok (headless + interactive PTY), hermes (headless + interactive PTY), pi, opencode, omp");
-
-  const codexEngine = new CodexEngine();
-  const grokEngine = new GrokEngine();
-  const hermesEngine = new HermesAcpEngine();
-  const engines = new Map<string, Engine>();
-  // Claude WORK TURNS (chat, employees, cron, child sessions) run on the
-  // interactive PTY engine → cc_entrypoint=cli, covered by the Max subscription
-  // (per-content-block streaming via transcript tail).
-  engines.set("claude", interactiveClaudeEngine);
-  logger.info("Claude work turns: INTERACTIVE PTY (cc_entrypoint=cli, Max-subsidized)");
-  engines.set("codex", codexEngine);
-  engines.set("antigravity", antigravityEngine);
-  engines.set("grok", grokEngine);
-  engines.set("hermes", hermesEngine);
-  engines.set("pi", piEngine);
-  engines.set("opencode", openCodeEngine);
-  engines.set("omp", ompEngine);
-
+  const engines = registered.workEngines;
   // PTY-capable engines, keyed by engine name — the /ws/pty handler routes by
   // session.engine so the xterm view attaches to the right engine.
-  const ptyViewEngines: Record<PtyViewEngineName, Engine & PtyViewEngine> = {
-    claude: interactiveClaudeEngine,
-    codex: codexInteractiveEngine,
-    antigravity: antigravityInteractiveEngine,
-    grok: grokInteractiveEngine,
-    hermes: hermesInteractiveEngine,
-  };
+  const ptyViewEngines = registered.ptyViewEngines;
+  // The registry owns the shutdown kill list; with it, an engine cannot be
+  // constructed and then missed by teardown.
+  const createdEngines = registered.created;
+  const interactiveClaudeEngine = requireInteractiveClaudeEngine(registered.instances);
+  logger.info(`Engines initialized: ${[...engines.keys()].join(", ")}; PTY view: ${Object.keys(ptyViewEngines).join(", ")}`);
+  logger.info("Claude work turns: INTERACTIVE PTY (cc_entrypoint=cli, Max-subsidized)");
 
   // Build employee registry
   let employeeRegistry = orgRegistry(config);
@@ -1217,28 +1150,20 @@ export async function startGateway(
       logger.info("caffeinate stopped");
     }
 
+    // Stop claiming new turns first: a task that has not started leaves its
+    // queue row pending for the next boot's recovery sweep, instead of the
+    // sweep finding a row flipped to a turn that never ran.
+    sessionManager.getQueue().closeAdmission();
+
     // Mark all running sessions as "interrupted" before killing engine processes.
     // This preserves their engine_session_id so they can be resumed on next startup.
     interruptRunningSessionsForShutdown();
 
-    // Terminate live engine subprocesses after marking sessions.
-    interactiveClaudeEngine.killAll();
-    codexEngine.killAll();
-    codexInteractiveEngine.killAll();
-    antigravityEngine.killAll();
-    antigravityInteractiveEngine.killAll();
-    grokEngine.killAll();
-    grokInteractiveEngine.killAll();
-    hermesEngine.killAll();
-    hermesInteractiveEngine.killAll();
-    piEngine.killAll();
-
-    // Dispose the PTY lifecycle manager.
-    try {
-      claudeLifecycle.dispose();
-    } catch (err) {
-      logger.warn(`Failed to dispose PTY lifecycle manager: ${err instanceof Error ? err.message : err}`);
-    }
+    // Terminate live engine subprocesses after marking sessions. The registry
+    // owns this list, so batch engines that own no PTY (omp, opencode) come down
+    // with the rest instead of being missed by a hand-written one. An
+    // interactive engine's killAll() also tears down its own PTY lifecycle.
+    killRegisteredEngines(createdEngines);
 
     // Dispose the hook registry so its periodic sweep timer is cleared. The
     // timer is .unref()'d so the process exits anyway in production, but

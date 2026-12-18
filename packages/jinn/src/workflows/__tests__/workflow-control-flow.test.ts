@@ -18,7 +18,7 @@ import { WorkflowService } from "../service.js";
 import { validateExecutableWorkflow } from "../validation.js";
 
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete the task.",
 };
 const models: ModelRegistry = {

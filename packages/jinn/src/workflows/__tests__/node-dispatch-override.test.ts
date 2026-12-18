@@ -18,7 +18,7 @@ import type { WorkflowRunDetail } from '../runtime.js';
  */
 
 const WORKER: Employee = {
-  name: 'worker', displayName: 'Worker', department: 'platform', rank: 'employee',
+  name: 'worker', displayName: 'Worker', department: 'platform',
   engine: 'codex', model: 'gpt-5.6-sol', persona: 'works',
 } as unknown as Employee;
 

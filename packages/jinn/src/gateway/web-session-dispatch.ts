@@ -142,7 +142,7 @@ export function dispatchWebSessionRun(
           onAttempt: (token) => {
             dispatchedAttemptToken = token;
           },
-        }), opts?.queueItemId);
+        }), opts?.queueItemId, false, session.employee ?? undefined);
     } finally {
       // Item settled (completed/cancelled/errored): refresh so the "N queued"
       // panel drains. Without this the panel only refreshes on enqueue and the

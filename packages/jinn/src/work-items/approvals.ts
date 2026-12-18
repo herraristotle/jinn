@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { initDb } from '../shared/db.js';
-import { resolveApprovalRouteTarget, resolveRootApprovalTarget } from '../gateway/approval-authority.js';
+import { resolveApprovalRouteTarget } from '../gateway/approval-authority.js';
 import { parseTodoApprovalRef } from '../workflows/todo-approval-ref.js';
 import { notifyApprovalDecision } from './approval-decision-listener.js';
 import { currentApproval } from './approval-rows.js';
@@ -104,8 +104,8 @@ function classifyApprovalTarget(item: WorkItem, inputTarget: string | null | und
       : inputTarget;
   if (!target) return { target: null, kind: 'none' };
 
-  const root = resolveRootApprovalTarget();
-  return { target, kind: root?.kind === 'virtual' && target === root.name ? 'virtual' : 'employee' };
+  const routed = resolveApprovalRouteTarget({ ...item, approvalTarget: target, approvalTargetKind: null });
+  return { target, kind: routed.targetIsVirtualRoot ? 'virtual' : 'employee' };
 }
 
 /**

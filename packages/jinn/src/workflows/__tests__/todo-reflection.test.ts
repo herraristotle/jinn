@@ -25,7 +25,7 @@ import type { WorkflowRevisionRequest, WorkflowTodoApprovalMirror, WorkflowTodoL
  * `assigned`, and a parked gate told nobody for eleven hours. */
 
 const employee: Employee = {
-  name: "worker", displayName: "Worker", department: "operations", rank: "employee",
+  name: "worker", displayName: "Worker", department: "operations",
   engine: "test-engine", model: "test-model", effortLevel: "high", persona: "Complete the task.",
 };
 const models: ModelRegistry = {
