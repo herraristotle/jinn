@@ -41,6 +41,7 @@ import { adjacentSessionId } from './session-navigation'
 import { usePaneSessionActions } from './use-pane-session-actions'
 import { useCopyFeedback } from './use-copy-feedback'
 import { useSessionLifecycleActions } from './use-session-lifecycle-actions'
+import { useSessionTabStatus } from './use-session-tab-status'
 // Lazy so the file viewer's syntax-highlighter grammars + react-markdown are
 // fetched only when a file tab is actually opened — not on the landing route.
 const FileView = lazy(() =>
@@ -49,7 +50,7 @@ const FileView = lazy(() =>
 import { FileOpenContext } from '@/components/chat/file-open-context'
 import { ShortcutOverlay } from '@/components/chat/shortcut-overlay'
 import { useChatTabs, type ChatTab } from '@/hooks/use-chat-tabs'
-import { invalidateLiveSessionSnapshot, prefetchLiveSessionSnapshot } from '@/hooks/use-live-session'
+import { prefetchLiveSessionSnapshot } from '@/hooks/use-live-session'
 import { useKeyboardShortcuts, type ShortcutDef } from '@/hooks/use-keyboard-shortcuts'
 import { buildShortcuts } from '@/lib/shortcut-catalog'
 import { useDuplicateSession, useSessions } from '@/hooks/use-sessions'
@@ -59,7 +60,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 import type { ViewMode } from '@/lib/view-mode'
-import type { GatewayEvent } from '@jinn/gateway-events'
 import { shareDebugLog, clearDebugLog } from '@/lib/debug-log'
 import { buildNewSessionParams } from '@/components/chat/new-chat-helpers'
 import { buildContinuationPrompt } from '@/lib/stale-chat'
@@ -208,46 +208,7 @@ function ChatPage() {
     })
   }, [selectedId, sessionMeta, portalName, updateTabStatus])
 
-  // Subscribe to session lifecycle events so chat tabs reflect real-time
-  // running/idle/error status, get their label updated on rename, and close
-  // automatically when the underlying session is deleted (e.g. from sidebar
-  // bulk-delete or another client). Without this, `status: 'running'` set by
-  // handleSessionCreated never flips back, leaving a stale blue dot.
-  useEffect(() => {
-    const unsub = subscribe((frame: GatewayEvent) => {
-      const { event, payload } = frame
-      const p = (payload || {}) as { sessionId?: string; title?: string }
-      const sid = p.sessionId
-      if (!sid) return
-      switch (event) {
-        case 'session:started':
-          updateTabStatus(sid, { status: 'running' })
-          break
-        case 'session:completed':
-        case 'session:stopped':
-          updateTabStatus(sid, { status: 'idle' })
-          break
-        case 'session:deleted':
-          closeTabBySessionId(sid)
-          break
-        case 'session:updated':
-          // Gateway currently emits {sessionId} only — handle title defensively
-          // in case future emitters carry it. Stale labels after rename are
-          // also reconciled via the useSessions() effect below.
-          if (p.title) updateTabStatus(sid, { label: p.title })
-          break
-        default:
-          return
-      }
-      // Every event above changed the session, so its snapshot is dropped: one
-      // that changed while no pane for it was mounted — a child that STARTED
-      // while its peek was closed included — takes a cold fetch on the next
-      // visit instead of trusting a stale snapshot. The MOUNTED pane is
-      // unaffected: it heard the same event and rewrites its own snapshot.
-      invalidateLiveSessionSnapshot(sid)
-    })
-    return unsub
-  }, [subscribe, updateTabStatus, closeTabBySessionId])
+  useSessionTabStatus({ subscribe, updateTabStatus, closeTabBySessionId })
 
   // Reconcile persisted tabs against the authoritative sessions list:
   //   - drop orphan tabs whose sessions were deleted while the app was closed

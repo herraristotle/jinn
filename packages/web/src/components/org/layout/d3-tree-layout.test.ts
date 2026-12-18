@@ -6,7 +6,6 @@ function emp(partial: Partial<Employee> & { name: string }): Employee {
   return {
     displayName: partial.name,
     department: "",
-    rank: "employee",
     engine: "claude",
     model: "sonnet",
     persona: "x",
@@ -14,17 +13,17 @@ function emp(partial: Partial<Employee> & { name: string }): Employee {
   } as Employee
 }
 
-// COO (executive, injected client-side, not in hierarchy.sorted) + 2 managers,
+// COO (root, injected client-side, not in hierarchy.sorted) + 2 managers,
 // each with 2 reports. Mirrors the real org shape.
 function fixture(): { employees: Employee[]; hierarchy: OrgHierarchy } {
   const employees: Employee[] = [
-    emp({ name: "coo", rank: "executive" }),
-    emp({ name: "m1", rank: "manager", department: "alpha", parentName: undefined, directReports: ["a1", "a2"], chain: ["m1"] }),
-    emp({ name: "a1", rank: "employee", department: "alpha", parentName: "m1", chain: ["m1", "a1"] }),
-    emp({ name: "a2", rank: "employee", department: "alpha", parentName: "m1", chain: ["m1", "a2"] }),
-    emp({ name: "m2", rank: "manager", department: "beta", parentName: undefined, directReports: ["b1", "b2"], chain: ["m2"] }),
-    emp({ name: "b1", rank: "employee", department: "beta", parentName: "m2", chain: ["m2", "b1"] }),
-    emp({ name: "b2", rank: "employee", department: "beta", parentName: "m2", chain: ["m2", "b2"] }),
+    emp({ name: "coo" }),
+    emp({ name: "m1", department: "alpha", parentName: undefined, directReports: ["a1", "a2"], chain: ["m1"] }),
+    emp({ name: "a1", department: "alpha", parentName: "m1", chain: ["m1", "a1"] }),
+    emp({ name: "a2", department: "alpha", parentName: "m1", chain: ["m1", "a2"] }),
+    emp({ name: "m2", department: "beta", parentName: undefined, directReports: ["b1", "b2"], chain: ["m2"] }),
+    emp({ name: "b1", department: "beta", parentName: "m2", chain: ["m2", "b1"] }),
+    emp({ name: "b2", department: "beta", parentName: "m2", chain: ["m2", "b2"] }),
   ]
   const hierarchy: OrgHierarchy = {
     root: "coo",
@@ -81,10 +80,10 @@ describe("buildTreeLayout", () => {
   })
 
   it("throws on a non-strict graph with no single root (caller falls back to dagre)", () => {
-    // Two roots and no executive => stratify cannot find a single root and throws.
+    // Two roots with no single hierarchy root => stratify cannot find one and throws.
     const twoRoots: Employee[] = [
-      emp({ name: "r1", rank: "manager" }),
-      emp({ name: "r2", rank: "manager" }),
+      emp({ name: "r1" }),
+      emp({ name: "r2" }),
     ]
     const h2: OrgHierarchy = { root: null, sorted: ["r1", "r2"], warnings: [] }
     expect(() => buildTreeLayout(twoRoots, h2, null)).toThrow()

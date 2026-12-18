@@ -77,8 +77,10 @@ for (const name of employees) {
   const display = name.split("-").map((part) => part[0].toUpperCase() + part.slice(1)).join(" ")
   write(path.join(home, "org", "verification", `${name}.yaml`), YAML.stringify({
     name, displayName: display, department: "verification",
-    // The first author doubles as the disposable approval root.
-    rank: name === "layout-author-1" ? "manager" : "employee",
+    // The first author is the disposable root CEO, manager, and approval target;
+    // the hierarchy is explicit, never inferred from a rank label.
+    role: name === "layout-author-1" ? "ceo" : "general",
+    reportsTo: name === "layout-author-1" ? null : "layout-author-1",
     engine: "codex", model: "gpt-5.5", effortLevel: "low",
     persona: "You are a disposable generic sandbox verifier. Use only built-in Jinn tools on the current sandbox gateway. Do not inspect files, edit code, use external systems, or contact another gateway.",
   }))

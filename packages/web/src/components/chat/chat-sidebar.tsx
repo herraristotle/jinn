@@ -1155,8 +1155,6 @@ export function ChatSidebar({
           displayName: portalName,
           emoji: "\u{1F4AC}",
           department: "direct",
-          role: "",
-          rank: "manager",
           engine: "",
           model: "",
           persona: "",

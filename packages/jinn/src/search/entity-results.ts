@@ -92,7 +92,7 @@ export function employeeCandidates(config?: JinnConfig): Candidate[] {
     id: employee.name,
     title: employee.displayName,
     url: "/org",
-    subtitle: `${employee.department} · ${employee.rank}`,
+    subtitle: employee.title ? `${employee.department} · ${employee.title}` : employee.department,
     owner: employee.name,
     fields: [
       { field: "name" as const, value: `${employee.displayName} (${employee.name})` },

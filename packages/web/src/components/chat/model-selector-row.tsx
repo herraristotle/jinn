@@ -8,12 +8,13 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/query-keys'
 import { useModelRegistry, engineList, effortLevelsFor, findModel, defaultEffort, clampEffort, contextWindowFor } from '@/hooks/use-model-registry'
 import { loadExpandedByEngine, setEngineExpanded } from '@/lib/model-picker-prefs'
+import { SlidePanel, usePrefersReducedMotion } from '@/components/chat/slide-panel'
 
 /** Round a token count to a compact `k` string (e.g. 23148 → "23k", 980 → "980"). */
 export function fmtK(n: number): string {
@@ -79,50 +80,6 @@ interface ModelSelectorRowProps {
 const ENGINE_LABELS: Record<string, string> = { opencode: 'OpenCode', omp: 'OMP', pi: 'Pi' }
 const engineLabelOf = (e: string) => (e ? ENGINE_LABELS[e] ?? e.charAt(0).toUpperCase() + e.slice(1) : '')
 const effortLabelOf = (lvl: string) => lvl.charAt(0).toUpperCase() + lvl.slice(1)
-
-/** Live `prefers-reduced-motion` flag; transitions collapse to instant when true. */
-function usePrefersReducedMotion(): boolean {
-  const [reduce, setReduce] = useState(false)
-  useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    if (!mq) return
-    setReduce(mq.matches)
-    const on = () => setReduce(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [])
-  return reduce
-}
-
-/**
- * One panel of the selector surface. Mounts with a crisp directional fade+slide
- * (incoming from the right when going forward, from the left when going back);
- * `prefers-reduced-motion` swaps instantly. Keyed by the active panel in the
- * parent, so each panel change replays the entrance.
- */
-function SlidePanel({ dir, reduceMotion, children }: { dir: 1 | -1; reduceMotion: boolean; children: ReactNode }) {
-  const [entered, setEntered] = useState(reduceMotion)
-  useEffect(() => {
-    if (reduceMotion) {
-      setEntered(true)
-      return
-    }
-    const r = requestAnimationFrame(() => setEntered(true))
-    return () => cancelAnimationFrame(r)
-  }, [reduceMotion])
-  return (
-    <div
-      style={{
-        opacity: entered ? 1 : 0,
-        transform: entered ? 'translateX(0)' : `translateX(${dir * 10}px)`,
-        transition: reduceMotion ? 'none' : 'opacity 180ms var(--ease-smooth), transform 200ms var(--ease-snappy)',
-        willChange: 'opacity, transform',
-      }}
-    >
-      {children}
-    </div>
-  )
-}
 
 /**
  * Engine / Model / Effort selector for the chat composer, rendered as a single

@@ -31,7 +31,7 @@ interface TreeDatum {
 
 interface DeptBlock {
   dept: string
-  rootNames: string[] // real roots (top nodes) — COO connects to these
+  rootNames: string[] // real roots (top nodes) — the org root connects to these
   local: Map<string, { x: number; y: number }> // node top-left within the block
   w: number
   h: number
@@ -91,8 +91,8 @@ function buildDeptBlock(dept: string, members: Employee[]): DeptBlock {
 }
 
 /**
- * Compact org layout: COO anchored on top, each department laid as its own
- * tidy subtree, department blocks shelf-packed into balanced rows. Keeps a
+ * Compact org layout: the org root anchored on top, each department laid as its
+ * own tidy subtree, department blocks shelf-packed into balanced rows. Keeps a
  * flat 19-department org to a ~2:1 canvas instead of the ~20:1 ribbon a single
  * global tidy-tree produces.
  *
@@ -106,27 +106,27 @@ export function buildTreeLayout(
 ): LayoutResult {
   if (employees.length === 0) return { nodes: [], edges: [] }
 
-  const executive = employees.find((e) => e.rank === "executive")
   const empByName = new Map(employees.map((e) => [e.name, e]))
+  const root = hierarchy.root ? empByName.get(hierarchy.root) : undefined
 
   // ── Integrity guard: validate a single global root; throw → dagre fallback ──
   const nodeIds = [...hierarchy.sorted]
-  if (executive && !nodeIds.includes(executive.name)) nodeIds.unshift(executive.name)
+  if (root && !nodeIds.includes(root.name)) nodeIds.unshift(root.name)
   const idSet = new Set(nodeIds)
   const globalData: TreeDatum[] = nodeIds.map((name) => {
     const emp = empByName.get(name)
-    if (!emp) return { name, parent: executive?.name ?? null }
-    if (emp.rank === "executive") return { name, parent: null }
+    if (!emp) return { name, parent: root?.name ?? null }
+    if (root && emp.name === root.name) return { name, parent: null }
     const p = emp.parentName && idSet.has(emp.parentName) ? emp.parentName : null
-    return { name, parent: p ?? executive?.name ?? null }
+    return { name, parent: p ?? root?.name ?? null }
   })
   stratify<TreeDatum>().id((d) => d.name).parentId((d) => d.parent)(globalData)
 
-  // ── Build a tidy block per department (executive excluded) ──
+  // ── Build a tidy block per department (root excluded) ──
   const deptMembers = new Map<string, Employee[]>()
   for (const name of nodeIds) {
     const emp = empByName.get(name)
-    if (!emp || emp.rank === "executive" || !emp.department) continue
+    if (!emp || (root && emp.name === root.name) || !emp.department) continue
     const list = deptMembers.get(emp.department) ?? []
     list.push(emp)
     deptMembers.set(emp.department, list)
@@ -211,14 +211,14 @@ export function buildTreeLayout(
     }
   }
 
-  // COO node — centered over the whole canvas, on top.
-  if (executive) {
+  // Root node — centered over the whole canvas, on top.
+  if (root) {
     rfNodes.push({
-      id: executive.name,
+      id: root.name,
       type: "employeeNode",
-      data: executive as unknown as Record<string, unknown>,
+      data: root as unknown as Record<string, unknown>,
       position: { x: canvasW / 2 - NODE_W / 2, y: 0 },
-      selected: executive.name === selectedName,
+      selected: root.name === selectedName,
     })
   }
 
@@ -241,8 +241,8 @@ export function buildTreeLayout(
     for (const m of members) {
       if (m.parentName && set.has(m.parentName)) pushEdge(m.parentName, m.name)
     }
-    // COO -> each department root
-    if (executive) for (const r of b.rootNames) pushEdge(executive.name, r)
+    // Root -> each department root
+    if (root) for (const r of b.rootNames) pushEdge(root.name, r)
   }
 
   return { nodes: rfNodes, edges: rfEdges }

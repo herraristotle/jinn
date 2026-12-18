@@ -43,8 +43,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       getOrg: () => Promise.resolve({
         departments: ["platform"],
         employees: [
-          { name: "a-lead", displayName: "A Lead", department: "platform", rank: "senior", engine: "codex", model: "m", persona: "p" },
-          { name: "b-lead", displayName: "B Lead", department: "platform", rank: "senior", engine: "codex", model: "m", persona: "p" },
+          { name: "a-lead", displayName: "A Lead", title: "Senior", department: "platform", engine: "codex", model: "m", persona: "p" },
+          { name: "b-lead", displayName: "B Lead", title: "Senior", department: "platform", engine: "codex", model: "m", persona: "p" },
         ],
         hierarchy: { root: null, sorted: [], warnings: [] },
       }),

@@ -127,7 +127,6 @@ describe('chat sidebar search row identity', () => {
           name: 'jinn',
           displayName: 'Jinn Dev',
           department: 'platform',
-          rank: 'employee' as const,
           engine: 'claude',
           model: 'opus',
           persona: '',

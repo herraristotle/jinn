@@ -27,6 +27,8 @@ describe("isMcpCapableEngine (GRS-012b-0 capability set)", () => {
     expect(isMcpCapableEngine("hermes")).toBe(true);
     expect(isMcpCapableEngine("grok")).toBe(true); // GRS-012c: session-scoped .grok/config.toml
     expect(isMcpCapableEngine("pi")).toBe(true);
+    expect(isMcpCapableEngine("omp")).toBe(true);
+    expect(isMcpCapableEngine("opencode")).toBe(true);
   });
 
   it("returns false for undefined / unknown engines (safe default)", () => {
@@ -36,7 +38,7 @@ describe("isMcpCapableEngine (GRS-012b-0 capability set)", () => {
   });
 
   it("MCP_CAPABLE_ENGINES is exactly the wired engines", () => {
-    expect([...MCP_CAPABLE_ENGINES].sort()).toEqual(["antigravity", "claude", "codex", "grok", "hermes", "pi"]);
+    expect([...MCP_CAPABLE_ENGINES].sort()).toEqual(["antigravity", "claude", "codex", "grok", "hermes", "omp", "opencode", "pi"]);
   });
 });
 

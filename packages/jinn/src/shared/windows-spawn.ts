@@ -20,8 +20,8 @@ import path from "node:path";
  * `cli/skills.ts` documents. Callers must still not pass attacker-controlled
  * arguments; this is for fixed argv with an operator-configured binary path.
  */
-export function needsCmdShim(bin: string): boolean {
-  if (process.platform !== "win32") return false;
+export function needsCmdShim(bin: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== "win32") return false;
   const ext = path.extname(bin).toLowerCase();
   return ext === ".cmd" || ext === ".bat";
 }
@@ -81,6 +81,32 @@ export function spawnableCommand(bin: string, args: readonly string[]): SpawnPla
     args: ["/d", "/s", "/c", `"${line}"`],
     options: { windowsVerbatimArguments: true },
   };
+}
+
+/**
+ * The node-pty equivalent of {@link spawnableCommand}. PTYs cannot take
+ * `windowsVerbatimArguments`; node-pty's Windows backend accepts either an argv
+ * array or a pre-escaped command-line string, and only the string form lets us
+ * keep our own quoting instead of having node-pty add a second layer that
+ * cmd.exe misreads.
+ *
+ * Interactive engines are the majority of the CLI surface on Windows: without
+ * this they receive a resolved `.cmd` path and fail at spawn (#107).
+ */
+export interface PtySpawnPlan {
+  command: string;
+  /** argv normally; a pre-escaped command line for the Windows shim case. */
+  args: string[] | string;
+}
+
+export function spawnablePtyCommand(
+  bin: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): PtySpawnPlan {
+  if (!needsCmdShim(bin, platform)) return { command: bin, args: [...args] };
+  const line = [bin, ...args].map(quoteForCmd).join(" ");
+  return { command: cmdExePath(), args: `/d /s /c "${line}"` };
 }
 
 /**

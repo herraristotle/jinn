@@ -18,7 +18,7 @@ const READ_TOOL_CASES: Array<{ name: string; args: Record<string, unknown> }> = 
   { name: "get_cron_run_history", args: { id: "daily" } },
   { name: "list_employees", args: {} },
   { name: "get_employee", args: { name: "worker" } },
-  { name: "find_employees", args: { rank: "senior" } },
+  { name: "find_employees", args: {} },
   { name: "list_workflows", args: {} },
   { name: "get_workflow", args: { workflowId: "wf_test" } },
   { name: "list_workflow_runs", args: { workflowId: "wf_test" } },

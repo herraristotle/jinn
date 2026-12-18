@@ -25,7 +25,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 })
 
 const employees: Employee[] = [
-  { name: "mason", displayName: "Mason", department: "platform", rank: "senior", engine: "codex", model: "m", persona: "p" },
+  { name: "mason", displayName: "Mason", department: "platform", engine: "codex", model: "m", persona: "p" },
 ]
 const departments = [
   { slug: "platform", prefix: "PLA", createdAt: "2026-07-01T00:00:00.000Z", todoCount: 4 },

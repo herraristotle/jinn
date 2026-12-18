@@ -12,15 +12,15 @@ vi.mock('@/components/ui/employee-avatar', () => ({
 }))
 
 const mockEmployees = [
-  { name: 'lead-developer', displayName: 'Lead Developer', department: 'platform', rank: 'senior' as const },
-  { name: 'content-lead', displayName: 'Content Lead', department: 'content', rank: 'manager' as const },
-  { name: 'content-writer', displayName: 'Content Writer', department: 'content', rank: 'employee' as const },
-  { name: 'demo-lead', displayName: 'Demo Lead', department: 'demo', rank: 'manager' as const },
-  { name: 'demo-writer', displayName: 'Demo Writer', department: 'demo', rank: 'employee' as const },
-  { name: 'acme-lead', displayName: 'Acme Lead', department: 'acme', rank: 'manager' as const },
-  { name: 'labs-lead', displayName: 'Labs Lead', department: 'labs', rank: 'manager' as const },
-  { name: 'studio-lead', displayName: 'Studio Lead', department: 'studio', rank: 'senior' as const },
-  { name: 'reddit-scout', displayName: 'Reddit Scout', department: 'marketing', rank: 'employee' as const },
+  { name: 'lead-developer', displayName: 'Lead Developer', department: 'platform', title: 'Staff Engineer' },
+  { name: 'content-lead', displayName: 'Content Lead', department: 'content', title: 'Content Manager' },
+  { name: 'content-writer', displayName: 'Content Writer', department: 'content' },
+  { name: 'demo-lead', displayName: 'Demo Lead', department: 'demo', title: 'Demo Manager' },
+  { name: 'demo-writer', displayName: 'Demo Writer', department: 'demo' },
+  { name: 'acme-lead', displayName: 'Acme Lead', department: 'acme', title: 'Acme Manager' },
+  { name: 'labs-lead', displayName: 'Labs Lead', department: 'labs', title: 'Labs Manager' },
+  { name: 'studio-lead', displayName: 'Studio Lead', department: 'studio', title: 'Studio Senior' },
+  { name: 'reddit-scout', displayName: 'Reddit Scout', department: 'marketing' },
 ]
 
 describe('ChatEmployeePicker', () => {
@@ -306,9 +306,9 @@ describe('ChatEmployeePicker', () => {
     expect(listbox.className).toContain('overflow-y-auto')
   })
 
-  // --- Rank badges ---
+  // --- Title labels ---
 
-  it('displays rank badges for managers and seniors', () => {
+  it('displays employee titles when present', () => {
     render(
       <ChatEmployeePicker
         employees={mockEmployees}
@@ -317,9 +317,8 @@ describe('ChatEmployeePicker', () => {
         portalName="Jinn"
       />
     )
-    // Managers get "Mgr" badge, seniors get "Sr"
-    const badges = screen.getAllByText(/^(Mgr|Sr)$/)
-    expect(badges.length).toBeGreaterThan(0)
+    expect(screen.getByText('Staff Engineer')).toBeDefined()
+    expect(screen.getByText('Content Manager')).toBeDefined()
   })
 
   // --- Avatars ---

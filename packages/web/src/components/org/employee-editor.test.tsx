@@ -21,10 +21,12 @@ vi.mock("@/components/chat/model-selector-row", () => ({
 
 const updateEmployee = vi.fn()
 const getOrg = vi.fn()
+const getSkills = vi.fn()
 vi.mock("@/lib/api", () => ({
   api: {
     updateEmployee: (...a: unknown[]) => updateEmployee(...a),
     getOrg: (...a: unknown[]) => getOrg(...a),
+    getSkills: (...a: unknown[]) => getSkills(...a),
   },
 }))
 
@@ -34,7 +36,7 @@ const EMP: Employee = {
   name: "content-writer",
   displayName: "Content Writer",
   department: "content",
-  rank: "employee",
+  title: "Staff Writer",
   engine: "claude",
   model: "sonnet",
   persona: "You write blog posts.",
@@ -45,10 +47,32 @@ const saveBtn = () => screen.getByRole("button", { name: /^(Save|Saving)/ }) as 
 beforeEach(() => {
   updateEmployee.mockReset()
   getOrg.mockReset()
+  getSkills.mockReset()
   getOrg.mockResolvedValue({ departments: ["content"], employees: [{ name: "content-lead" }] })
+  getSkills.mockResolvedValue([{ name: "management" }, { name: "research" }])
 })
 
 describe("EmployeeEditor", () => {
+  it("narrows an employee to an explicit skill selection", async () => {
+    updateEmployee.mockResolvedValue({ status: "ok", employee: { ...EMP, skills: ["research"] } })
+    render(<EmployeeEditor employee={{ ...EMP, skills: [] }} onCancel={() => {}} onSaved={() => {}} />)
+
+    fireEvent.click(await screen.findByLabelText("research"))
+    fireEvent.click(saveBtn())
+
+    await waitFor(() => expect(updateEmployee).toHaveBeenCalledWith("content-writer", { skills: ["research"] }))
+  })
+
+  it("clears an explicit selection back to the all-installed default", async () => {
+    updateEmployee.mockResolvedValue({ status: "ok", employee: { ...EMP, skills: undefined } })
+    render(<EmployeeEditor employee={{ ...EMP, skills: ["research"] }} onCancel={() => {}} onSaved={() => {}} />)
+
+    fireEvent.click(await screen.findByLabelText("All installed skills"))
+    fireEvent.click(saveBtn())
+
+    await waitFor(() => expect(updateEmployee).toHaveBeenCalledWith("content-writer", { skills: null }))
+  })
+
   it("disables Save when pristine and when persona is emptied", () => {
     render(<EmployeeEditor employee={EMP} onCancel={() => {}} onSaved={() => {}} />)
     expect(saveBtn().disabled).toBe(true) // pristine
@@ -75,13 +99,13 @@ describe("EmployeeEditor", () => {
 
   it("keeps the form open and shows the error on a failed save", async () => {
     const onSaved = vi.fn()
-    updateEmployee.mockRejectedValue(new Error("rank must be one of ..."))
+    updateEmployee.mockRejectedValue(new Error("title must be a non-empty string"))
     render(<EmployeeEditor employee={EMP} onCancel={() => {}} onSaved={onSaved} />)
 
     fireEvent.change(screen.getByDisplayValue("You write blog posts."), { target: { value: "Changed." } })
     fireEvent.click(saveBtn())
 
-    await waitFor(() => expect(screen.getByText("rank must be one of ...")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("title must be a non-empty string")).toBeTruthy())
     expect(onSaved).not.toHaveBeenCalled()
     expect(saveBtn()).toBeTruthy() // still open
   })
@@ -99,7 +123,7 @@ describe("EmployeeEditor", () => {
       name: "todo-dispatcher",
       displayName: "Todo Dispatcher",
       department: "system",
-      rank: "senior",
+      title: "Dispatcher",
       engine: "codex",
       model: "gpt-5.6-sol",
       effortLevel: "high",
@@ -116,7 +140,7 @@ describe("EmployeeEditor", () => {
     render(<EmployeeEditor employee={systemEmployee} onCancel={() => {}} onSaved={() => {}} />)
 
     expect(screen.getByText("System")).toBeTruthy()
-    expect(screen.getByTestId("system-readonly-rank").textContent).toBe("Senior")
+    expect(screen.getByTestId("system-readonly-title").textContent).toBe("Dispatcher")
     expect(screen.getByTestId("system-readonly-department").textContent).toBe("system")
     expect(screen.getByTestId("system-readonly-persona").textContent).toContain("Choose the best employee")
     expect(screen.queryByDisplayValue("Choose the best employee and hand the Todo off.")).toBeNull()

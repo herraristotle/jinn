@@ -20,7 +20,6 @@ interface Employee {
   emoji?: string
   displayName?: string
   department?: string
-  rank?: string
   engine?: string
 }
 
@@ -273,7 +272,6 @@ export function ChatInput({
       name: emp.name,
       displayName: emp.displayName,
       department: emp.department,
-      rank: emp.rank,
       engine: emp.engine,
     })))
   }, [orgData])

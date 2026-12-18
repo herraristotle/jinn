@@ -52,7 +52,7 @@ function renderWithCachedQueries(inputProps: { isActive?: boolean; focusTrigger?
         name: "a-lead",
         displayName: "A Lead",
         department: "Operations",
-        rank: "lead",
+        title: "Operations Lead",
         engine: "claude",
       },
     ],

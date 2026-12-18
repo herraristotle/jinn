@@ -3,48 +3,50 @@ import type { Employee } from "@/lib/api"
 import { EmployeeAvatar } from "@/components/ui/employee-avatar"
 import { deptHue } from "@/components/org/layout/dept-color"
 
-type EmployeeNodeData = Employee & Record<string, unknown>
-
-function roleLabel(emp: EmployeeNodeData): string {
-  if (emp.rank === "executive") return "COO"
-  return emp.rank.charAt(0).toUpperCase() + emp.rank.slice(1)
-}
+type EmployeeNodeData = Employee & { isRoot?: boolean } & Record<string, unknown>
 
 export function EmployeeNode({ data, selected }: NodeProps) {
   const employee = data as EmployeeNodeData
-  const isExec = employee.rank === "executive"
+  const isRoot = employee.isRoot === true
 
   return (
     <div
       className="group hover-lift relative w-[200px] h-[64px] flex items-center gap-[var(--space-2)] px-[var(--space-3)] rounded-[var(--radius-md)] bg-[var(--material-regular)] backdrop-blur-[20px] backdrop-saturate-[180%] [-webkit-backdrop-filter:blur(20px)_saturate(180%)] cursor-pointer overflow-hidden"
       style={{
-        border: `1px solid ${selected ? "var(--accent)" : isExec ? "color-mix(in srgb, var(--accent) 45%, var(--separator))" : "var(--separator)"}`,
+        border: `1px solid ${selected ? "var(--accent)" : isRoot ? "color-mix(in srgb, var(--accent) 45%, var(--separator))" : "var(--separator)"}`,
         boxShadow: selected
           ? "0 0 0 1px var(--accent), var(--shadow-card)"
-          : isExec
+          : isRoot
             ? "var(--inset-shine), var(--shadow-card)"
             : "var(--shadow-subtle)",
       }}
     >
-      {/* COO accent stripe — the only chromatic emphasis on a node */}
-      {isExec && (
+      {/* Root accent stripe — the only chromatic emphasis on a node */}
+      {isRoot && (
         <span
           aria-hidden
           className="absolute left-0 top-0 bottom-0 w-[2px] bg-[var(--accent)]"
         />
       )}
 
-      <EmployeeAvatar name={employee.name} emoji={employee.emoji} size={isExec ? 28 : 22} />
+      <EmployeeAvatar name={employee.name} emoji={employee.emoji} size={isRoot ? 28 : 22} />
 
       <div className="flex-1 min-w-0">
         <div
-          className={`${isExec ? "text-[length:var(--text-body)] font-[var(--weight-bold)] tracking-[var(--tracking-tight)]" : "text-[length:var(--text-subheadline)] font-[var(--weight-semibold)]"} text-[var(--text-primary)] whitespace-nowrap overflow-hidden text-ellipsis leading-[var(--leading-tight)]`}
+          className={`${isRoot ? "text-[length:var(--text-body)] font-[var(--weight-bold)] tracking-[var(--tracking-tight)]" : "text-[length:var(--text-subheadline)] font-[var(--weight-semibold)]"} text-[var(--text-primary)] whitespace-nowrap overflow-hidden text-ellipsis leading-[var(--leading-tight)]`}
         >
           {employee.displayName || employee.name}
         </div>
-        <div className="text-[length:var(--text-caption1)] text-[var(--text-tertiary)] whitespace-nowrap overflow-hidden text-ellipsis">
-          {roleLabel(employee)}
-        </div>
+        {(employee.title || employee.system) && (
+          <div className="flex items-center gap-[4px] text-[length:var(--text-caption1)] text-[var(--text-tertiary)] whitespace-nowrap overflow-hidden text-ellipsis">
+            {employee.title && <span className="overflow-hidden text-ellipsis">{employee.title}</span>}
+            {employee.system && (
+              <span className="shrink-0 rounded-[8px] bg-[var(--fill-tertiary)] px-[5px] py-px text-[length:var(--text-caption2)] font-[var(--weight-semibold)] uppercase tracking-[var(--tracking-wide)]">
+                System
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Engine always; model revealed on hover/selected to keep nodes quiet */}

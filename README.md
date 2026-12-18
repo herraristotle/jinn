@@ -122,7 +122,7 @@ After upgrading an older install, run **`jinn migrate`**. Your COO applies the l
 
 Jinn exposes a small set of building blocks and handles the machinery underneath.
 
-**Employees** are editable YAML roles with a name, department, rank, and engine. One employee can run several sessions; different roles can use different engines.
+**Employees** are editable YAML roles with a name, title, department, engine, and optional skills. One employee can run several sessions; different roles can use different engines.
 
 **Todos** are the durable work ledger. They track assignee, priority, status, sub-tasks, discussion, approvals, and reviewer-owned completion across sessions.
 
@@ -194,17 +194,18 @@ Employees live in `~/.jinn/org/` as plain YAML:
 ```yaml
 name: research-lead
 displayName: Research Lead
+title: Research Manager
 department: research
-rank: manager
 engine: claude
 model: opus
+skills: [market-research]
 reportsTo: chief-of-staff      # hierarchy of any depth
 persona: |
   You lead market research. Break briefs into parallel sub-tasks,
   delegate to your analysts, and synthesize one clear answer.
 ```
 
-Ranks set default reporting lines; `reportsTo` overrides them at any depth. Managers delegate sub-tasks as Todos and roll results back up, while any employee remains directly reachable.
+`reportsTo` is authoritative: an employee with no `reportsTo` is top-level, a manager is simply an employee with direct reports, and `role: ceo` designates the single org root. Being the root grants no approval authority; an approval routes to its explicit target, otherwise to the owner's manager, then to the root CEO, and finally to the portal COO. A root CEO's own work routes to the root target, where the owner check refuses self-decision and leaves it to the operator. `title` is the human label and grants no authority; `skills` lists installed skill directories for that employee only. On Claude, Codex, Pi, OMP, and OpenCode, an explicit `skills` list also hides every other installed Jinn skill from that employee's engine; an omitted `skills` leaves native discovery unchanged, and `skills: []` hides them all.
 
 Reviewers choose TRUST, VERIFY, or THOROUGH oversight. Money, irreversible or public actions, and legal or security risk route to you.
 

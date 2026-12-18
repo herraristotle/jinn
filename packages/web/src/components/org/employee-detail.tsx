@@ -16,33 +16,10 @@ interface SessionData {
   [key: string]: unknown;
 }
 
-function RankBadge({ rank }: { rank: string }) {
-  const colors: Record<string, { bg: string; text: string }> = {
-    executive: {
-      bg: "color-mix(in srgb, var(--system-purple) 15%, transparent)",
-      text: "var(--system-purple)",
-    },
-    manager: {
-      bg: "color-mix(in srgb, var(--system-blue) 15%, transparent)",
-      text: "var(--system-blue)",
-    },
-    senior: {
-      bg: "color-mix(in srgb, var(--system-green) 15%, transparent)",
-      text: "var(--system-green)",
-    },
-    employee: {
-      bg: "var(--fill-tertiary)",
-      text: "var(--text-tertiary)",
-    },
-  };
-  const c = colors[rank] || colors.employee;
-
+function TitleLabel({ title }: { title: string }) {
   return (
-    <span
-      className="text-[length:var(--text-caption2)] font-[var(--weight-semibold)] px-[10px] py-[2px] rounded-[10px] uppercase tracking-[0.02em]"
-      style={{ color: c.text, background: c.bg }}
-    >
-      {rank}
+    <span className="text-[length:var(--text-caption2)] font-[var(--weight-semibold)] px-[10px] py-[2px] rounded-[10px] text-[var(--text-secondary)] bg-[var(--fill-tertiary)]">
+      {title}
     </span>
   );
 }
@@ -127,7 +104,6 @@ export function EmployeeDetail({
     );
   }
 
-  const rank = employee.rank || "employee";
   const persona = employee.persona || "";
   const currentEmoji = settings.employeeOverrides[employee.name]?.emoji || emojiForName(employee.name);
   const truncatedPersona =
@@ -176,9 +152,9 @@ export function EmployeeDetail({
             </div>
           </div>
           <div className="flex items-center gap-[var(--space-2)]">
-            <RankBadge rank={rank} />
-            {/* The COO node is injected client-side (no YAML) — not editable. */}
-            {rank !== "executive" && (
+            {employee.title && <TitleLabel title={employee.title} />}
+            {/* System employees, including the client-side COO node, are not editable. */}
+            {!employee.system && (
               <button
                 onClick={() => setEditing(true)}
                 aria-label="Edit employee"

@@ -29,6 +29,20 @@ describe("claude-settings", () => {
     expect(stop.command).toBe("node '/tmp/path with spaces/relay'\\''s.mjs' 'jinn '\\'' tricky'");
   });
 
+  it("carries per-session skillOverrides so unselected skills are hidden", () => {
+    const s = buildSessionSettings({
+      sessionId: "jinn-abc",
+      relayScript: "/h/relay.mjs",
+      skillOverrides: { legacy: "off" },
+    });
+    expect(s.skillOverrides).toEqual({ legacy: "off" });
+  });
+
+  it("omits skillOverrides when the employee did not narrow its skills", () => {
+    const s = buildSessionSettings({ sessionId: "jinn-abc", relayScript: "/h/relay.mjs" });
+    expect(s.skillOverrides).toBeUndefined();
+  });
+
   it("writeSessionSettings writes atomically and is readable", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-"));
     const p = writeSessionSettings(dir, "jinn-xyz", { sessionId: "jinn-xyz", relayScript: "/h/relay.mjs" });

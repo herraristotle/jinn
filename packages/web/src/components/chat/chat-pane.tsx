@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react'
+import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { api, type DelegatedActivity } from '@/lib/api'
 import { useOrg } from '@/hooks/use-employees'
 import { ChatMessages } from '@/components/chat/chat-messages'
@@ -18,6 +18,7 @@ import { ChatPaneTitleBar, paneTitleBarState, paneViewControls } from '@/compone
 import { ChatCopyToast } from '@/components/chat/chat-copy-toast'
 import type { PaneSessionActions } from '@/components/chat/pane-session-actions'
 import { useOnboardingSeed } from '@/components/chat/use-onboarding-seed'
+import { useChatEmployeePicker } from '@/components/chat/use-chat-employee-picker'
 
 const CliTerminal = lazy(() => import('@/components/cli-terminal').then(m => ({ default: m.CliTerminal })))
 import type { CliTerminalHandle } from '@/components/cli-terminal'
@@ -173,30 +174,12 @@ export function ChatPane({
     }
   }, [viewMode, sessionId, reloadSession])
 
-  // Employee picker state for new chat. Seeded from initialEmployee so a
-  // "contact this employee" click / ?employee= deep-link opens the new chat
-  // with that employee preselected (the pane is remounted via key on change).
-  const [selectedEmployee, setSelectedEmployee] = useState<string | null>(initialEmployee ?? null)
   const { data: orgData } = useOrg()
-  const pickerEmployees = Array.isArray(orgData?.employees)
-    ? orgData.employees.map((emp) => ({
-        name: emp.name,
-        displayName: emp.displayName,
-        department: emp.department,
-        rank: emp.rank,
-        engine: emp.engine,
-        model: emp.model,
-        effortLevel: emp.effortLevel,
-      }))
-    : []
-  const employeeDisplayNames = useMemo(
-    () => Object.fromEntries((orgData?.employees ?? []).map((employee) => [employee.name, employee.displayName])),
-    [orgData],
-  )
-  // Reset the employee picker when there is no session (the live read pipeline
-  // clears its own state on a null sessionId; this is the pane-local part).
-  // Falls back to initialEmployee so a preselected contact survives the reset.
-  useEffect(() => { if (!sessionId) setSelectedEmployee(initialEmployee ?? null) }, [sessionId, initialEmployee])
+  const { selectedEmployee, setSelectedEmployee, pickerEmployees, employeeDisplayNames } = useChatEmployeePicker({
+    sessionId,
+    initialEmployee,
+    orgData,
+  })
 
   // Engine/Model/Effort selector state (composer). Engine is editable on a new
   // chat only; model + effort are editable in existing chats too.

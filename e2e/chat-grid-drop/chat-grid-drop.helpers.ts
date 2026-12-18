@@ -121,14 +121,20 @@ export async function dragSession(
 }
 
 export async function setWorkingSet(page: Page, sessionIds: string[]): Promise<void> {
-  await page.evaluate(({ ids }) => {
+  // Written through an init script rather than on the live page: the mounted app
+  // persists its own working set from an effect, so a write landing before the
+  // reload can be overwritten by the outgoing document and the page comes back
+  // holding its previous layout. The script runs at the start of the next
+  // navigation, after the old document is gone (the ordering openSeededGridPage
+  // documents for the same reason).
+  await page.addInitScript((ids: string[]) => {
     localStorage.setItem('jinn-chat-working-set', JSON.stringify({
       version: 1,
       sessionIds: ids,
       focusedId: ids[0],
       focusHistory: ids,
     }))
-  }, { ids: sessionIds })
+  }, sessionIds)
   await page.goto(`/?session=${sessionIds[0]}`, { waitUntil: 'networkidle' })
   const panes = page.locator('[data-chat-grid-pane]')
   await expect(panes).toHaveCount(sessionIds.length)

@@ -245,8 +245,12 @@ test('Open beside follows the view toggle and opens the picker in both themes', 
     const cliIndex = labels.findIndex((label) => label.trim() === 'CLI')
     const openIndex = labels.findIndex((label) => label.trim() === 'Open beside')
     const pinIndex = labels.findIndex((label) => label.trim() === 'Pin')
+    // The primary group (toggle · Open beside · Open in new tab) reads as one
+    // block and Pin opens the next group. "Open in new tab" landed in 0770d463,
+    // a day after this spec was last edited, between Open beside and Pin.
     expect(openIndex).toBe(cliIndex + 1)
-    expect(openIndex).toBe(pinIndex - 1)
+    expect(labels[openIndex + 1]?.trim()).toBe('Open in new tab')
+    expect(pinIndex).toBe(openIndex + 2)
     await page.screenshot({ path: artifactPath(`pla-174-${theme}-menu-1440.png`) })
     await buttons.nth(openIndex).click()
     await expect(page.getByTestId('session-picker-scroll')).toBeVisible()

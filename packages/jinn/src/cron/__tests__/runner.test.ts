@@ -364,7 +364,6 @@ describe("runCronJob — engine selection", () => {
     vi.mocked(orgRegistry).mockReturnValue(new Map([["jimbo", {
       name: "jimbo",
       department: "operations",
-      rank: "manager",
       engine: "claude",
       model: "opus",
       persona: "COO",
@@ -396,7 +395,6 @@ describe("runCronJob — engine selection", () => {
     vi.mocked(orgRegistry).mockReturnValue(new Map([["jimbo", {
       name: "jimbo",
       department: "operations",
-      rank: "manager",
       engine: "claude",
       model: "opus",
       persona: "COO",

@@ -6,6 +6,8 @@ export interface SessionSettingsOpts {
   relayScript: string;
   statusLineDir?: string;
   appendSystemPrompt?: string;
+  /** Installed skill names to hide from this session (`skillOverrides: off`). */
+  skillOverrides?: Record<string, "off">;
 }
 
 interface HookCommand { type: "command"; command: string; }
@@ -34,6 +36,7 @@ export interface ClaudeSettings {
   hooks: Record<"SessionStart" | "UserPromptSubmit" | "Stop" | "StopFailure" | "PreToolUse" | "PostToolUse" | "Notification", HookMatcher[]>;
   statusLine?: HookCommand;
   appendSystemPrompt?: string;
+  skillOverrides?: Record<string, "off">;
 }
 
 function shellQuote(value: string): string {
@@ -80,6 +83,7 @@ export function buildSessionSettings(opts: SessionSettingsOpts): ClaudeSettings 
     },
     ...(opts.statusLineDir ? { statusLine: { type: "command", command: buildStatusLineRecorderCommand(opts.sessionId, opts.statusLineDir) } } : {}),
     ...(opts.appendSystemPrompt ? { appendSystemPrompt: opts.appendSystemPrompt } : {}),
+    ...(opts.skillOverrides && Object.keys(opts.skillOverrides).length > 0 ? { skillOverrides: opts.skillOverrides } : {}),
   };
 }
 

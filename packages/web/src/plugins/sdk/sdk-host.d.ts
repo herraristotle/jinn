@@ -97,9 +97,10 @@ export interface HostEmployee {
   name: string
   displayName: string
   department: string
-  rank: string
+  title?: string
+  skills?: string[]
   engine: string
-  model: string
+  model?: string
   /** The persona's first line, when short enough to be a label. */
   role?: string
 }

@@ -6,7 +6,7 @@ import { LargeTitleHeader } from "@/components/shell/large-title-header"
 import { PageScaffold } from "@/components/shell/page-scaffold"
 import { useSettings } from "@/routes/settings-provider"
 import { api } from "@/lib/api"
-import { authFetch } from "@/lib/auth"
+import { useWhatsappQr } from "./use-whatsapp-qr"
 import { useModelRegistry } from "@/hooks/use-model-registry"
 import { engineSelectOptions } from "@/lib/engine-registry"
 import { useOnboarding } from "@/hooks/use-onboarding"
@@ -111,9 +111,7 @@ export default function SettingsPage() {
     onConflict: setConflict,
   })
 
-  // WhatsApp QR code state
-  const [waQr, setWaQr] = useState<string | null>(null)
-  const [waStatus, setWaStatus] = useState<string>("unknown")
+  const { waQr, waStatus } = useWhatsappQr(config.connectors?.whatsapp)
 
   // Employees list for instance binding
   const [employees, setEmployees] = useState<Array<{name: string, displayName: string}>>([])
@@ -164,38 +162,6 @@ export default function SettingsPage() {
   useEffect(() => {
     loadConfig()
   }, [])
-
-  // Poll for WhatsApp QR code when WhatsApp connector is configured
-  useEffect(() => {
-    if (!config.connectors?.whatsapp) return
-    let cancelled = false
-
-    async function checkQr() {
-      try {
-        const statusRes = await authFetch("/api/status")
-        const status = await statusRes.json()
-        const connStatus = status?.connectors?.whatsapp?.status
-        if (!cancelled) setWaStatus(connStatus ?? "unknown")
-
-        if (connStatus === "qr_pending") {
-          const qrRes = await authFetch("/api/connectors/whatsapp/qr")
-          const data = await qrRes.json()
-          if (!cancelled) setWaQr(data.qr)
-        } else {
-          if (!cancelled) setWaQr(null)
-        }
-      } catch {
-        // non-fatal
-      }
-    }
-
-    void checkQr()
-    const interval = setInterval(() => { void checkQr() }, 10000)
-    return () => {
-      cancelled = true
-      clearInterval(interval)
-    }
-  }, [config.connectors?.whatsapp])
 
   /** Editing and saving are one action now that there is no Save button. */
   function applyModelConfig(updater: (cfg: Config) => Config) {

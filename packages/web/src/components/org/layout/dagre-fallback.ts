@@ -44,7 +44,7 @@ export function buildHierarchyLayout(
 ): LayoutResult {
   if (employees.length === 0) return { nodes: [], edges: [] }
 
-  const executive = employees.find((e) => e.rank === "executive")
+  const root = hierarchy.root ? employees.find((e) => e.name === hierarchy.root) : undefined
 
   const highlightedNames = new Set<string>()
   if (selectedName) {
@@ -59,7 +59,7 @@ export function buildHierarchyLayout(
   }
 
   const nodeIds = [...hierarchy.sorted]
-  if (executive && !nodeIds.includes(executive.name)) nodeIds.unshift(executive.name)
+  if (root && !nodeIds.includes(root.name)) nodeIds.unshift(root.name)
 
   const edgePairs: [string, string][] = []
   const hasParent = new Set<string>()
@@ -70,10 +70,10 @@ export function buildHierarchyLayout(
       hasParent.add(name)
     }
   }
-  if (executive) {
+  if (root) {
     for (const name of hierarchy.sorted) {
-      if (!hasParent.has(name) && name !== executive.name) {
-        edgePairs.push([executive.name, name])
+      if (!hasParent.has(name) && name !== root.name) {
+        edgePairs.push([root.name, name])
       }
     }
   }
@@ -127,16 +127,16 @@ export function buildHierarchyLayout(
     }
   }
 
-  if (executive) {
-    const execPos = positions.get(executive.name)
-    if (execPos) {
+  if (root) {
+    const rootPos = positions.get(root.name)
+    if (rootPos) {
       let minX = Infinity, maxX = -Infinity
       for (const [name, pos] of positions) {
-        if (name === executive.name) continue
+        if (name === root.name) continue
         minX = Math.min(minX, pos.x)
         maxX = Math.max(maxX, pos.x + NODE_W)
       }
-      if (minX !== Infinity) execPos.x = (minX + maxX) / 2 - NODE_W / 2
+      if (minX !== Infinity) rootPos.x = (minX + maxX) / 2 - NODE_W / 2
     }
   }
 

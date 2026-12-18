@@ -14,7 +14,7 @@ export const EMPLOYEES: Employee[] = ["a-lead", "b-lead"].map((name, index) => (
   name,
   displayName: index === 0 ? "A Lead" : "B Lead",
   department: "platform",
-  rank: "senior",
+  title: "Senior",
   engine: "codex",
   model: "a-model",
   persona: "",

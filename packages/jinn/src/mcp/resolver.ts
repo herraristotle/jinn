@@ -240,10 +240,8 @@ export function writeMcpConfigFile(config: ResolvedMcpConfig, sessionId: string)
 export function cleanupMcpConfigFile(sessionId: string): void {
   const safeSessionId = sessionId.replace(/[^A-Za-z0-9_.-]/g, "_");
   const dirPath = path.join(JINN_HOME, "tmp", "mcp", safeSessionId);
-  const filePath = path.join(dirPath, "config.json");
   try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    fs.rmdirSync(dirPath);
+    fs.rmSync(dirPath, { recursive: true, force: true });
   } catch {
     // Ignore cleanup errors
   }

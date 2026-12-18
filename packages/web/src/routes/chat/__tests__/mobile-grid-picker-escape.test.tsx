@@ -38,7 +38,6 @@ describe('the mobile grid picker releases the screen', () => {
         name: 'lead-developer',
         displayName: 'Lead Developer',
         department: 'platform',
-        rank: 'senior',
         engine: 'claude',
         model: 'opus',
         persona: 'Builds the platform.',

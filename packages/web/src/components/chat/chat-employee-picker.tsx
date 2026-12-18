@@ -5,20 +5,13 @@ import { EmployeeAvatar } from '@/components/ui/employee-avatar'
 import { cn } from '@/lib/utils'
 import type { Employee } from '@/lib/api'
 
-type PickerEmployee = Pick<Employee, 'name' | 'displayName' | 'department' | 'rank' | 'emoji'>
+type PickerEmployee = Pick<Employee, 'name' | 'displayName' | 'department' | 'title' | 'emoji'>
 
 interface ChatEmployeePickerProps {
   employees: PickerEmployee[]
   selectedEmployee: string | null
   onSelect: (employeeName: string | null) => void
   portalName: string
-}
-
-const RANK_LABELS: Record<string, string> = {
-  executive: 'Exec',
-  manager: 'Mgr',
-  senior: 'Sr',
-  employee: '',
 }
 
 /** Does this key press a single printable character that should auto-open search? */
@@ -289,9 +282,9 @@ export function ChatEmployeePicker({
                       {emp.displayName}
                     </span>
                   </div>
-                  {RANK_LABELS[emp.rank] && (
+                  {emp.title && (
                     <span className="text-[length:var(--text-caption2)] text-[var(--text-tertiary)] bg-[var(--fill-secondary)] rounded-[var(--radius-sm)] px-1.5 py-px shrink-0">
-                      {RANK_LABELS[emp.rank]}
+                      {emp.title}
                     </span>
                   )}
                   {isSelected && (

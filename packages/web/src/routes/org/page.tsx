@@ -54,17 +54,31 @@ export default function OrgPage() {
     api
       .getOrg()
       .then((data: OrgData) => {
-        const coo: Employee = {
+        // A single-root org shows that employee at the top. A forest (or an
+        // empty org) is anchored by a virtual COO with no YAML, so the tree
+        // still has one display root without granting any employee authority.
+        const rootName = data.hierarchy.root;
+        const employees = data.employees.map((employee) => ({
+          ...employee,
+          isRoot: employee.name === rootName,
+        }));
+        const virtualRoot: Employee & { isRoot: boolean } = {
           name: (settings.portalName ?? "Jinn").toLowerCase(),
           displayName: settings.portalName ?? "Jinn",
           department: "",
-          rank: "executive",
+          title: "COO",
+          system: true,
+          isRoot: true,
           engine: "claude",
           model: "opus",
           persona: "COO and AI gateway daemon",
         };
-        setEmployees([coo, ...data.employees]);
-        setHierarchy(data.hierarchy);
+        setEmployees(rootName ? employees : [virtualRoot, ...employees]);
+        setHierarchy(
+          rootName
+            ? data.hierarchy
+            : { ...data.hierarchy, root: virtualRoot.name },
+        );
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
@@ -174,7 +188,7 @@ export default function OrgPage() {
               <div className="px-[var(--space-4)] pb-[var(--space-6)]">
                 <EmployeeDetail
                   name={selected.name}
-                  prefetched={selected.rank === "executive" ? selected : undefined}
+                  prefetched={selected.system === true ? selected : undefined}
                   onUpdated={handleEmployeeUpdated}
                 />
               </div>

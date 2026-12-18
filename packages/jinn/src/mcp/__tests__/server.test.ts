@@ -294,7 +294,7 @@ describe("handleMcpRequest — tools/call", () => {
   });
 
   it("list_employees returns real gateway data as text content", async () => {
-    const org = { employees: [{ name: "chief-of-staff", rank: "manager" }] };
+    const org = { employees: [{ name: "chief-of-staff",}] };
     const ctx = stubCtx((url) => {
       expect(url).toBe("http://127.0.0.1:7777/api/org");
       return { status: 200, body: org };

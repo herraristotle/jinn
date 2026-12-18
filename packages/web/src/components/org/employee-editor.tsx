@@ -13,51 +13,15 @@ import {
 } from "@/components/ui/select"
 import { ModelSelectorRow, type SelectorValue } from "@/components/chat/model-selector-row"
 
-const RANKS = ["executive", "manager", "senior", "employee"] as const
-const NONE = "__none__"
-
-function firstReportsTo(rt: Employee["reportsTo"]): string {
-  if (!rt) return ""
-  return Array.isArray(rt) ? (rt[0] ?? "") : rt
-}
-
-interface FieldProps {
-  label: string
-  children: React.ReactNode
-  hint?: string
-}
-function Field({ label, children, hint }: FieldProps) {
-  return (
-    <div className="flex flex-col gap-[var(--space-1)]">
-      <label className="text-[length:var(--text-caption2)] font-[var(--weight-semibold)] uppercase tracking-[var(--tracking-wide)] text-[var(--text-tertiary)]">
-        {label}
-      </label>
-      {children}
-      {hint && <span className="text-[length:var(--text-caption2)] text-[var(--text-quaternary)]">{hint}</span>}
-    </div>
-  )
-}
-
-function ReadonlyValue({ children, testId, tall }: {
-  children: React.ReactNode
-  testId?: string
-  tall?: boolean
-}) {
-  return (
-    <div
-      data-testid={testId}
-      aria-readonly="true"
-      className={`w-full rounded-[var(--radius-md)] bg-[var(--fill-quaternary)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--text-subheadline)] text-[var(--text-secondary)] ${
-        tall ? "max-h-60 min-h-40 overflow-y-auto whitespace-pre-wrap leading-relaxed" : "min-h-9"
-      }`}
-    >
-      {children}
-    </div>
-  )
-}
-
-const inputCls =
-  "w-full rounded-[var(--radius-md)] bg-[var(--fill-quaternary)] border border-[var(--separator)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--text-subheadline)] text-[var(--text-primary)] outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+import {
+  NONE,
+  firstReportsTo,
+  Field,
+  ReadonlyValue,
+  sameSkills,
+  inputCls,
+} from "./employee-editor-fields"
+import { SkillsField } from "./skills-field"
 
 export function EmployeeEditor({
   employee,
@@ -69,9 +33,13 @@ export function EmployeeEditor({
   onSaved: (emp: Employee) => void
 }) {
   const [displayName, setDisplayName] = useState(employee.displayName || employee.name)
+  const [title, setTitle] = useState(employee.title ?? "")
+  const [role, setRole] = useState(employee.role ?? "general")
   const [department, setDepartment] = useState(employee.department || "")
-  const [rank, setRank] = useState<Employee["rank"]>(employee.rank)
   const [reportsTo, setReportsTo] = useState(firstReportsTo(employee.reportsTo))
+  const [allSkills, setAllSkills] = useState(employee.skills === undefined)
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(employee.skills ?? [])
+  const [installedSkills, setInstalledSkills] = useState<Array<{ name: string; description?: string }>>([])
   const [persona, setPersona] = useState(employee.persona || "")
   const [alwaysNotify, setAlwaysNotify] = useState(employee.alwaysNotify ?? true)
   const [cliFlags, setCliFlags] = useState((employee.cliFlags ?? []).join(" "))
@@ -95,16 +63,33 @@ export function EmployeeEditor({
     }).catch(() => {})
   }, [employee.name])
 
+  useEffect(() => {
+    let cancelled = false
+    api.getSkills().then((rows) => {
+      if (!cancelled) setInstalledSkills(rows)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  const missingSkills = selectedSkills.filter((name) => !installedSkills.some((skill) => skill.name === name))
+  const skillsChanged = allSkills
+    ? employee.skills !== undefined
+    : employee.skills === undefined || !sameSkills(employee.skills, selectedSkills)
+  const skillsInvalid = skillsChanged && !allSkills && missingSkills.length > 0
   const personaInvalid = persona.trim().length === 0
   const displayNameInvalid = displayName.trim().length === 0
-  const canSave = !saving && !personaInvalid && !displayNameInvalid
+  const canSave = !saving && !personaInvalid && !displayNameInvalid && !skillsInvalid
 
   // Build a patch of only the changed fields.
   const patch = useMemo<EmployeeUpdate>(() => {
     const p: EmployeeUpdate = {}
     if (displayName !== (employee.displayName || employee.name)) p.displayName = displayName.trim()
+    const trimmedTitle = title.trim()
+    if (trimmedTitle !== (employee.title ?? "")) p.title = trimmedTitle || null
+    const trimmedRole = role.trim() || "general"
+    if (trimmedRole !== (employee.role ?? "general")) p.role = trimmedRole
     if (department !== (employee.department || "")) p.department = department
-    if (rank !== employee.rank) p.rank = rank
+    if (skillsChanged) p.skills = allSkills ? null : selectedSkills
     const origReports = firstReportsTo(employee.reportsTo)
     if (reportsTo !== origReports) p.reportsTo = reportsTo || undefined
     if (persona !== employee.persona) p.persona = persona
@@ -115,7 +100,7 @@ export function EmployeeEditor({
     if (selector.model !== employee.model) p.model = selector.model
     if (selector.effortLevel !== employee.effortLevel) p.effortLevel = selector.effortLevel
     return p
-  }, [displayName, department, rank, reportsTo, persona, alwaysNotify, cliFlags, selector, employee])
+  }, [displayName, title, role, department, skillsChanged, allSkills, selectedSkills, reportsTo, persona, alwaysNotify, cliFlags, selector, employee])
 
   const dirty = Object.keys(patch).length > 0
 
@@ -178,21 +163,30 @@ export function EmployeeEditor({
       </Field>
 
       <div className="grid grid-cols-2 gap-[var(--space-3)]">
-        <Field label="Rank">
+        <Field label="Title">
           {isSystem ? (
-            <ReadonlyValue testId="system-readonly-rank">{rank.charAt(0).toUpperCase() + rank.slice(1)}</ReadonlyValue>
-          ) : <Select value={rank} onValueChange={(v) => setRank(v as Employee["rank"])}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {RANKS.map((r) => (
-                <SelectItem key={r} value={r}>
-                  {r.charAt(0).toUpperCase() + r.slice(1)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>}
+            <ReadonlyValue testId="system-readonly-title">{title || "None"}</ReadonlyValue>
+          ) : (
+            <input
+              className={inputCls}
+              value={title}
+              placeholder="None"
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          )}
+        </Field>
+
+        <Field label="Role" hint="Set to ceo with no manager to make this employee the org root and default approval target.">
+          {isSystem ? (
+            <ReadonlyValue testId="system-readonly-role">{role || "general"}</ReadonlyValue>
+          ) : (
+            <input
+              className={inputCls}
+              value={role}
+              placeholder="general"
+              onChange={(e) => setRole(e.target.value)}
+            />
+          )}
         </Field>
 
         <Field label="Department">
@@ -230,6 +224,18 @@ export function EmployeeEditor({
           </SelectContent>
         </Select>}
       </Field>
+
+      <SkillsField
+        isSystem={isSystem}
+        employeeSkills={employee.skills}
+        allSkills={allSkills}
+        setAllSkills={setAllSkills}
+        selectedSkills={selectedSkills}
+        setSelectedSkills={setSelectedSkills}
+        installedSkills={installedSkills}
+        missingSkills={missingSkills}
+        skillsInvalid={skillsInvalid}
+      />
 
       <Field label="Engine · Model · Effort" hint="Applies to new sessions for this employee.">
         <div className="rounded-[var(--radius-md)] bg-[var(--fill-quaternary)] border border-[var(--separator)] px-[var(--space-3)] py-[var(--space-2)]">

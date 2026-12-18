@@ -1,5 +1,6 @@
 import { authFetch, authUrl } from "@/lib/auth"
 import type { TodoStopCauseWire } from "@/lib/parked"
+import { ApiError, TodoApiError } from "@/lib/api-error"
 // Type-only, and it has to stay that way: `workflows/model.ts` value-imports
 // `node:util/types` and the web build carries no Node polyfills.
 import type {
@@ -95,9 +96,14 @@ export interface Employee {
   system?: boolean;
   displayName: string;
   department: string;
-  rank: "executive" | "manager" | "senior" | "employee";
+  title?: string;
+  /** Machine role. `ceo` with no reportsTo makes this employee the org root. */
+  role?: string;
+  /** Compact persona summary supplied by the org list; `persona` is omitted there. */
+  summary?: string;
   engine: string;
-  model: string;
+  model?: string;
+  skills?: string[];
   persona: string;
   emoji?: string;
   effortLevel?: string;
@@ -114,10 +120,12 @@ export interface Employee {
  *  `name` is immutable and is intentionally omitted. */
 export interface EmployeeUpdate {
   displayName?: string;
+  title?: string | null;
+  role?: string | null;
   department?: string;
-  rank?: "executive" | "manager" | "senior" | "employee";
   engine?: string;
   model?: string;
+  skills?: string[] | null;
   effortLevel?: string;
   persona?: string;
   reportsTo?: string | string[];
@@ -145,31 +153,9 @@ export interface OrgData {
   hierarchy: OrgHierarchy;
 }
 
-export class ApiError extends Error {
-  readonly status: number
-  readonly code?: string
-  readonly currentVersion?: number
-  /** Operator-actionable guidance from the server, when the failure is one the
-   *  operator can fix locally (e.g. a missing OS privilege). Shown verbatim. */
-  readonly remedy?: string
-
-  constructor(status: number, message: string, code?: string, currentVersion?: number, remedy?: string) {
-    super(message)
-    this.name = "ApiError"
-    this.status = status
-    this.code = code
-    this.currentVersion = currentVersion
-    this.remedy = remedy
-  }
-}
-
-/** Structured conditional-edit failure for the Todos surface. */
-export class TodoApiError extends ApiError {
-  constructor(status: number, message: string, code?: string, currentVersion?: number) {
-    super(status, message, code, currentVersion)
-    this.name = "TodoApiError"
-  }
-}
+// The error classes live in api-error.ts; re-exported here so every importer
+// keeps the single `@/lib/api` entry point.
+export { ApiError, TodoApiError } from "@/lib/api-error"
 
 async function responseError(res: Response): Promise<ApiError> {
   let message = `API error: ${res.status}`
