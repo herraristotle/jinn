@@ -49,34 +49,55 @@ function singleRequestHeader(req: Pick<HttpRequest, "headers" | "rawHeaders">, n
   return value === value.trim() && value.length > 0 ? value : undefined;
 }
 
-export function parseRequestAuthority(req: Pick<HttpRequest, "headers" | "rawHeaders">): RequestAuthority | undefined {
-  const raw = singleRequestHeader(req, "host");
-  if (!raw || raw.length > 255 || !/^[\x21-\x7e]+$/.test(raw) || /[%/@\\?#,]/.test(raw)) return undefined;
+/** A Host value must be printable ASCII with no URL-structural characters. */
+function isAllowedHostHeader(raw: string): boolean {
+  return raw.length <= 255 && /^[\x21-\x7e]+$/.test(raw) && !/[%/@\\?#,]/.test(raw);
+}
 
-  let hostname: string;
-  let rawPort: string | undefined;
-  if (raw.startsWith("[")) {
-    const match = /^\[([0-9a-f:.]+)\](?::([0-9]+))?$/i.exec(raw);
-    if (!match) return undefined;
-    hostname = match[1].toLowerCase();
-    rawPort = match[2];
-  } else {
-    const match = /^([a-z0-9._-]+)(?::([0-9]+))?$/i.exec(raw);
-    if (!match) return undefined;
-    hostname = match[1].toLowerCase();
-    rawPort = match[2];
-  }
-  if (!hostname || hostname.startsWith(".") || hostname.endsWith(".") || hostname.includes("..")) return undefined;
+/** Split `hostname[:port]`, including the bracketed IPv6 form, without validating it. */
+function splitAuthorityHost(raw: string): { hostname: string; rawPort: string | undefined } | undefined {
+  const bracketed = raw.startsWith("[");
+  const match = bracketed
+    ? /^\[([0-9a-f:.]+)\](?::([0-9]+))?$/i.exec(raw)
+    : /^([a-z0-9._-]+)(?::([0-9]+))?$/i.exec(raw);
+  if (!match) return undefined;
+  return { hostname: match[1].toLowerCase(), rawPort: match[2] };
+}
 
+/** Reject an empty label or leading/trailing dots: `..`, `.x`, `x.` are not hostnames. */
+function isWellFormedHostname(hostname: string): boolean {
+  return hostname.length > 0
+    && !hostname.startsWith(".")
+    && !hostname.endsWith(".")
+    && !hostname.includes("..");
+}
+
+function parseHostPort(rawPort: string | undefined): number | undefined {
   const port = rawPort === undefined ? 80 : Number(rawPort);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) return undefined;
+  return port;
+}
+
+/** A Host value must round-trip as a bare authority: no credentials, path, query, or fragment. */
+function parsesAsAuthorityUrl(raw: string): boolean {
   try {
     const parsed = new URL(`http://${raw}`);
-    if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) return undefined;
+    return !parsed.username && !parsed.password && parsed.pathname === "/" && !parsed.search && !parsed.hash;
   } catch {
-    return undefined;
+    return false;
   }
-  return { hostname, port };
+}
+
+export function parseRequestAuthority(req: Pick<HttpRequest, "headers" | "rawHeaders">): RequestAuthority | undefined {
+  const raw = singleRequestHeader(req, "host");
+  if (!raw || !isAllowedHostHeader(raw)) return undefined;
+  const split = splitAuthorityHost(raw);
+  if (!split) return undefined;
+  if (!isWellFormedHostname(split.hostname)) return undefined;
+  const port = parseHostPort(split.rawPort);
+  if (port === undefined) return undefined;
+  if (!parsesAsAuthorityUrl(raw)) return undefined;
+  return { hostname: split.hostname, port };
 }
 
 function isLoopbackAuthorityHost(hostname: string): boolean {
@@ -136,33 +157,56 @@ function originMatchesLoopbackViteProxy(
   }
 }
 
-export function isSameOriginBrowserRequest(
-  req: Pick<HttpRequest, "headers" | "rawHeaders" | "socket">,
-  config: Pick<JinnConfig, "gateway">,
-): boolean {
-  if (shouldRequireGatewayAuth(config)) return false;
+/** The transport must be a loopback socket carrying no forwarded (proxy) headers. */
+function hasLoopbackTransport(req: Pick<HttpRequest, "headers" | "rawHeaders" | "socket">): boolean {
   const socket = req.socket;
   if (!socket || !isLoopback(socket.remoteAddress) || !isLoopback(socket.localAddress)) return false;
   if (typeof socket.localPort !== "number") return false;
-  if ([...FORWARDED_REQUEST_HEADERS].some((name) => requestHeaderValues(req, name).length > 0)) return false;
+  return ![...FORWARDED_REQUEST_HEADERS].some((name) => requestHeaderValues(req, name).length > 0);
+}
 
-  const authority = parseRequestAuthority(req);
-  if (!authority
-    || !isLoopbackAuthorityHost(authority.hostname)
-    || !authorityMatchesListener(authority, socket.localAddress!, socket.localPort)) return false;
+/**
+ * The browser must identify a same-origin fetch with an empty destination; a
+ * websocket upgrade declares mode "websocket" instead, which is the mode the
+ * caller must have asked for.
+ */
+function hasExpectedFetchHeaders(
+  req: Pick<HttpRequest, "headers" | "rawHeaders">,
+  expectedMode: string,
+): boolean {
+  const site = singleRequestHeader(req, "sec-fetch-site");
+  const mode = singleRequestHeader(req, "sec-fetch-mode");
+  const dest = singleRequestHeader(req, "sec-fetch-dest");
+  return site === "same-origin" && mode === expectedMode && dest === "empty";
+}
 
-  const fetchSite = singleRequestHeader(req, "sec-fetch-site");
-  const fetchMode = singleRequestHeader(req, "sec-fetch-mode");
-  const fetchDest = singleRequestHeader(req, "sec-fetch-dest");
-  const upgrade = singleRequestHeader(req, "upgrade")?.toLowerCase();
-  const expectedMode = upgrade === "websocket" ? "websocket" : "cors";
-  if (fetchSite !== "same-origin" || fetchMode !== expectedMode || fetchDest !== "empty") return false;
-
+/** Origin must appear exactly once for a websocket upgrade, and agree with the listener otherwise. */
+function acceptOrigins(
+  req: Pick<HttpRequest, "headers" | "rawHeaders">,
+  authority: RequestAuthority,
+  upgrade: string | undefined,
+): boolean {
   const origins = requestHeaderValues(req, "origin");
   if (origins.length > 1 || (upgrade === "websocket" && origins.length !== 1)) return false;
   return origins.length === 0
     || originMatchesAuthority(origins[0], authority)
     || (upgrade !== "websocket" && originMatchesLoopbackViteProxy(req, origins[0], authority));
+}
+
+export function isSameOriginBrowserRequest(
+  req: Pick<HttpRequest, "headers" | "rawHeaders" | "socket">,
+  config: Pick<JinnConfig, "gateway">,
+): boolean {
+  if (shouldRequireGatewayAuth(config)) return false;
+  if (!hasLoopbackTransport(req)) return false;
+  const authority = parseRequestAuthority(req);
+  if (!authority
+    || !isLoopbackAuthorityHost(authority.hostname)
+    || !authorityMatchesListener(authority, req.socket.localAddress!, req.socket.localPort!)) return false;
+  const upgrade = singleRequestHeader(req, "upgrade")?.toLowerCase();
+  const expectedMode = upgrade === "websocket" ? "websocket" : "cors";
+  if (!hasExpectedFetchHeaders(req, expectedMode)) return false;
+  return acceptOrigins(req, authority, upgrade);
 }
 
 export function isPublicIdentifiedCallerRoute(method: string, pathname: string): boolean {

@@ -26,35 +26,29 @@ export function trimContext(sections: Section[], maxChars: number): string {
   let result = assemble();
   if (result.length <= maxChars) return result;
 
+  const fits = (): boolean => result.length <= maxChars;
+  const rewrite = (transform: (section: Section) => string | null | undefined): void => {
+    for (let i = sections.length - 1; i >= 0; i--) {
+      if (fits()) return;
+      const next = transform(sections[i]);
+      if (next !== undefined) {
+        parts[i] = next;
+        result = assemble();
+      }
+    }
+  };
+
   // Preserve orientation with compact summaries before omitting whole tiers.
   // Oversized personas and voice instructions can dominate the budget. Compact
   // them before dropping summarized orientation such as the scoped roster.
-  for (let i = sections.length - 1; i >= 0; i--) {
-    if (result.length <= maxChars) break;
-    if (sections[i].tier === Tier.ESSENTIAL && sections[i].summary) {
-      parts[i] = sections[i].summary;
-      result = assemble();
-    }
+  rewrite(s => (s.tier === Tier.ESSENTIAL && s.summary ? s.summary : undefined));
+
+  for (const tier of [Tier.OPTIONAL, Tier.STANDARD]) {
+    rewrite(s => (s.tier === tier && s.summary ? s.summary : undefined));
   }
 
   for (const tier of [Tier.OPTIONAL, Tier.STANDARD]) {
-    for (let i = sections.length - 1; i >= 0; i--) {
-      if (result.length <= maxChars) break;
-      if (sections[i].tier === tier && sections[i].summary) {
-        parts[i] = sections[i].summary;
-        result = assemble();
-      }
-    }
-  }
-
-  for (const tier of [Tier.OPTIONAL, Tier.STANDARD]) {
-    for (let i = sections.length - 1; i >= 0; i--) {
-      if (result.length <= maxChars) break;
-      if (sections[i].tier === tier) {
-        parts[i] = null;
-        result = assemble();
-      }
-    }
+    rewrite(s => (s.tier === tier ? null : undefined));
   }
 
   if (result.length <= maxChars) return result;

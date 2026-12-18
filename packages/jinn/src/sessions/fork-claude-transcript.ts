@@ -27,6 +27,37 @@ export function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * First fresh transcript id in `projectDir`, or `null` — an unreadable
+ * directory just means the caller keeps polling.
+ */
+function newestForkTranscript(projectDir: string, sinceMs: number): string | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(projectDir);
+  } catch { /* keep polling */ return null; }
+  for (const name of names) {
+    const fresh = freshTranscriptName(path.join(projectDir, name), name, sinceMs);
+    if (fresh) return fresh;
+  }
+  return null;
+}
+
+/** `name` stripped of `.jsonl` when it is a fresh transcript, else `null`. */
+function freshTranscriptName(full: string, name: string, sinceMs: number): string | null {
+  if (!name.endsWith(".jsonl")) return null;
+  let st: fs.Stats;
+  try { st = fs.statSync(full); } catch { return null; }
+  // Use birthtime if available, else mtime — either being after sinceMs
+  // indicates a new transcript file created by the fork.
+  const birth = st.birthtimeMs || 0;
+  const mtime = st.mtimeMs || 0;
+  if (birth < sinceMs && mtime < sinceMs) return null;
+  // Heuristic safety: require the file is non-empty (Claude writes
+  // at least the summary/init lines almost immediately).
+  return st.size > 0 ? name.slice(0, ".jsonl".length * -1) : null;
+}
+
+/**
  * Poll a Claude project transcript directory for a new `.jsonl` file whose
  * mtime is after `sinceMs`. Returns the basename without `.jsonl` (the session
  * id) or `null` on timeout. Async polling with 250ms beats — never blocks the
@@ -36,26 +67,8 @@ export async function findNewJsonlSince(projectDir: string, sinceMs: number, tim
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (fs.existsSync(projectDir)) {
-      try {
-        const entries = fs.readdirSync(projectDir);
-        for (const name of entries) {
-          if (!name.endsWith(".jsonl")) continue;
-          const full = path.join(projectDir, name);
-          let st: fs.Stats;
-          try { st = fs.statSync(full); } catch { continue; }
-          // Use birthtime if available, else mtime — either being after sinceMs
-          // indicates a new transcript file created by the fork.
-          const birth = st.birthtimeMs || 0;
-          const mtime = st.mtimeMs || 0;
-          if (birth >= sinceMs || mtime >= sinceMs) {
-            // Heuristic safety: require the file is non-empty (Claude writes
-            // at least the summary/init lines almost immediately).
-            if (st.size > 0) {
-              return name.slice(0, -".jsonl".length);
-            }
-          }
-        }
-      } catch { /* keep polling */ }
+      const found = newestForkTranscript(projectDir, sinceMs);
+      if (found) return found;
     }
     await sleep(250);
   }

@@ -14,6 +14,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import type { Duplex } from "node:stream";
+import type { NetworkConfig } from "./types.js";
 
 export interface AllowlistProxy {
   url: string;
@@ -60,6 +61,25 @@ export async function startAllowlistProxy(allow: readonly string[]): Promise<All
     url: `http://127.0.0.1:${address.port}`,
     close: () => closeServer(server),
   };
+}
+
+const sharedProxies = new Map<string, Promise<AllowlistProxy>>();
+
+/**
+ * One proxy per allowlist: identical rules share a listener across concurrent
+ * turns instead of each turn binding its own port.
+ */
+export async function sharedAllowlistProxy(network: NetworkConfig): Promise<AllowlistProxy> {
+  const allow = [...(network.allow ?? [])].sort();
+  if (allow.length === 0) throw new Error('execution.network.mode "allowlist" requires execution.network.allow.');
+  const key = allow.join("\n");
+  let proxy = sharedProxies.get(key);
+  if (!proxy) {
+    proxy = startAllowlistProxy(allow);
+    sharedProxies.set(key, proxy);
+    proxy.catch(() => sharedProxies.delete(key));
+  }
+  return proxy;
 }
 
 /** Validate and normalize the operator's rules; throws with the bad entry. */

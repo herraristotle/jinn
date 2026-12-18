@@ -8,21 +8,33 @@ import type { StreamDelta } from "../shared/types.js";
 import { extractActivityReceiptId } from "../shared/activity-receipts.js";
 import type { SseDataEvent } from "./sse-pty-proxy.js";
 
+function asResponseRecord(response: unknown): Record<string, unknown> | undefined {
+  return response && typeof response === "object" && !Array.isArray(response)
+    ? response as Record<string, unknown>
+    : undefined;
+}
+
+function receiptSourceFor(response: unknown, record: Record<string, unknown> | undefined): unknown {
+  const responseText = Array.isArray(record?.content)
+    ? (record.content as unknown[])
+        .find((entry) => entry && typeof entry === "object" && (entry as Record<string, unknown>).type === "text")
+    : undefined;
+  return responseText && typeof responseText === "object"
+    ? (responseText as Record<string, unknown>).text
+    : response;
+}
+
+function hookIsError(h: Record<string, unknown>, record: Record<string, unknown> | undefined): boolean {
+  return h.is_error === true || record?.isError === true || record?.is_error === true;
+}
+
 export function claudeHookToDeltas(h: Record<string, unknown>): StreamDelta[] {
   if (h.hook_event_name !== "PostToolUse") return [];
   const toolName = typeof h.tool_name === "string" ? h.tool_name : undefined;
   const response = h.tool_response;
-  const responseRecord = response && typeof response === "object" && !Array.isArray(response)
-    ? response as Record<string, unknown>
-    : undefined;
-  const responseText = Array.isArray(responseRecord?.content)
-    ? (responseRecord.content as unknown[])
-        .find((entry) => entry && typeof entry === "object" && (entry as Record<string, unknown>).type === "text")
-    : undefined;
-  const receiptSource = responseText && typeof responseText === "object"
-    ? (responseText as Record<string, unknown>).text
-    : response;
-  const isError = h.is_error === true || responseRecord?.isError === true || responseRecord?.is_error === true;
+  const responseRecord = asResponseRecord(response);
+  const receiptSource = receiptSourceFor(response, responseRecord);
+  const isError = hookIsError(h, responseRecord);
   const activityReceiptId = extractActivityReceiptId(receiptSource, { isError });
   const toolId = typeof h.tool_use_id === "string" && h.tool_use_id ? h.tool_use_id : undefined;
   return [{
@@ -46,28 +58,34 @@ export function claudeHookToDeltas(h: Record<string, unknown>): StreamDelta[] {
  * PostToolUse hook supplies that completion marker. input_json_delta / thinking
  * deltas are intentionally not surfaced to the chat pane.
  */
+function messageStartDeltas(e: SseDataEvent): StreamDelta[] {
+  const u = (e as any).message?.usage;
+  if (!u) return [];
+  const ctx = Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0);
+  return ctx > 0 ? [{ type: "context", content: String(ctx) }] : [];
+}
+
+function contentBlockStartDeltas(e: SseDataEvent): StreamDelta[] {
+  const block = (e as any).content_block;
+  if (block?.type !== "tool_use") return [];
+  const name = String(block.name ?? "tool");
+  return [{ type: "tool_use", content: name, toolName: name, toolId: String(block.id ?? "") }];
+}
+
+function contentBlockDeltaDeltas(e: SseDataEvent): StreamDelta[] {
+  const delta = (e as any).delta;
+  if (delta?.type !== "text_delta" || typeof delta.text !== "string" || delta.text.length === 0) return [];
+  return [{ type: "text", content: delta.text }];
+}
+
 export function sseEventToDeltas(e: SseDataEvent): StreamDelta[] {
   switch (e.type) {
-    case "message_start": {
-      const u = (e as any).message?.usage;
-      if (!u) return [];
-      const ctx = Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0);
-      return ctx > 0 ? [{ type: "context", content: String(ctx) }] : [];
-    }
-    case "content_block_start": {
-      const cb = (e as any).content_block;
-      if (cb?.type === "tool_use") {
-        return [{ type: "tool_use", content: String(cb.name ?? "tool"), toolName: String(cb.name ?? "tool"), toolId: String(cb.id ?? "") }];
-      }
-      return [];
-    }
-    case "content_block_delta": {
-      const d = (e as any).delta;
-      if (d?.type === "text_delta" && typeof d.text === "string" && d.text.length > 0) {
-        return [{ type: "text", content: d.text }];
-      }
-      return [];
-    }
+    case "message_start":
+      return messageStartDeltas(e);
+    case "content_block_start":
+      return contentBlockStartDeltas(e);
+    case "content_block_delta":
+      return contentBlockDeltaDeltas(e);
     default:
       return [];
   }

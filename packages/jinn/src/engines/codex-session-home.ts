@@ -104,9 +104,8 @@ function linkOrCopyCodexSkill(source: string, target: string): void {
 /**
  * Codex discovers skills under `$CODEX_HOME/skills`, so a narrowed employee
  * list can be enforced by materializing only the selected Jinn skills there.
- * Operator-owned Codex skills keep their native visibility: only names Jinn
- * installed are filtered. The directory is rebuilt every turn so an employee
- * skill change or an uninstall cannot leave stale entries behind.
+ * The directory is rebuilt every turn so an employee skill change or an
+ * uninstall cannot leave stale entries behind.
  */
 export function materializeCodexSkills(
   sessionHome: string,
@@ -119,7 +118,13 @@ export function materializeCodexSkills(
   fs.mkdirSync(targetRoot, { recursive: true, mode: 0o700 });
 
   const installed = new Set(mount.installed);
-  const realSkills = path.join(realHome, "skills");
+  linkOperatorSkills(path.join(realHome, "skills"), targetRoot, installed);
+  materializeSelectedSkills(targetRoot, mount, skillSourceDir, installed);
+}
+
+/** Operator-owned Codex skills keep their native visibility: only names Jinn
+ *  installed are filtered. */
+function linkOperatorSkills(realSkills: string, targetRoot: string, installed: ReadonlySet<string>): void {
   let realEntries: fs.Dirent[] = [];
   try {
     realEntries = fs.readdirSync(realSkills, { withFileTypes: true });
@@ -134,7 +139,14 @@ export function materializeCodexSkills(
       logger.warn(`Codex per-session home: could not share operator skill ${entry.name} (${err instanceof Error ? err.message : err})`);
     }
   }
+}
 
+function materializeSelectedSkills(
+  targetRoot: string,
+  mount: EngineSkillMount,
+  skillSourceDir: string,
+  installed: ReadonlySet<string>,
+): void {
   for (const name of mount.selected) {
     // The mount is normally filtered against readdir entries, but this helper is
     // also exported through prepareCodexSessionHome's test seam. Never let a
