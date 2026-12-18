@@ -10,7 +10,10 @@ import type {
 } from "../shared/types.js";
 import { isInterruptibleEngine } from "../shared/types.js";
 import { newSessionEngineSelection } from "./new-session-engine.js";
+import { mergeTransportMeta } from "./transport-meta.js";
 import { removeCodexSessionHome } from "../engines/codex.js";
+import { removeExecutionStage } from "../shared/execution/workspace-stage.js";
+import { resolveTurnLimits } from "../shared/config.js";
 import { ptySnapshotStore } from "../engines/pty-snapshot.js";
 import {
   createSession, getOrCreateWorkflowAttemptSession,
@@ -49,42 +52,11 @@ export interface RouteOptions {
 
 const WORKFLOW_CAPABILITIES = { threading: false, messageEdits: false, reactions: false, attachments: false };
 const WORKFLOW_CONNECTOR: Connector = { name: "workflow", id: "workflow", async start() {}, async stop() {}, getCapabilities: () => WORKFLOW_CAPABILITIES, getHealth: () => ({ status: "running", capabilities: WORKFLOW_CAPABILITIES }), reconstructTarget: () => ({ channel: "workflow" }), async sendMessage() { return undefined; }, async replyMessage() { return undefined; }, async addReaction() {}, async removeReaction() {}, async editMessage() {}, onMessage() {} };
-export function mergeTransportMeta(
-  existing: Session["transportMeta"],
-  incoming: IncomingMessage["transportMeta"],
-): Session["transportMeta"] {
-  const baseExisting = (existing && typeof existing === "object" && !Array.isArray(existing))
-    ? (existing as Record<string, unknown>)
-    : {};
-  const baseIncoming = (incoming && typeof incoming === "object" && !Array.isArray(incoming))
-    ? (incoming as Record<string, unknown>)
-    : {};
-
-  const merged: Record<string, unknown> = { ...baseExisting, ...baseIncoming };
-
-  // Preserve Jinn internal keys from being overwritten by transport adapters.
-  // Engine thread ids are not among them: they live in the typed engineSessions
-  // column the registry owns, out of reach of any connector merge.
-  for (const key of [
-    "engineOverride",
-    "claudeSyncSince",
-    "engineSyncTarget",
-    "engineSyncSince",
-    "transcriptSyncedThrough",
-    "delegationCompletionTracked",
-    "delegationCompletionContract",
-  ]) {
-    if (baseExisting[key] !== undefined) merged[key] = baseExisting[key];
-  }
-
-  return merged as any;
-}
-
 export class SessionManager {
   private config: JinnConfig;
   private engines: Map<string, Engine>;
   private gatewayBootId: string;
-  private queue = new SessionQueue();
+  private queue: SessionQueue;
   private connectorProvider: () => Map<string, Connector> = () => new Map();
   private workflowAttemptCompletionListeners = new Set<WorkflowAttemptCompletionListener>();
   private emittedWorkflowAttemptCompletions = new Set<string>();
@@ -99,6 +71,9 @@ export class SessionManager {
     this.config = config;
     this.engines = engines;
     this.gatewayBootId = gatewayBootId;
+    // Resolved once at construction: the queue's admission ceilings come from
+    // sessions.* so an operator tunes them in config.yaml, not in code.
+    this.queue = new SessionQueue(resolveTurnLimits(config));
     this.recoverWorkflowAttemptDispatches();
   }
 
@@ -147,7 +122,7 @@ export class SessionManager {
   private enqueueWorkflowAttempt(session: Session, prompt: string, employee: Employee, claim: string): void {
     const msg: IncomingMessage = { connector: "workflow", source: "workflow", sessionKey: session.sessionKey, replyContext: {}, channel: session.id, user: "workflow", userId: "workflow", text: prompt, attachments: [], raw: null };
     // Emitted on the enqueue promise, never inside the task: the row only reads 'completed' in enqueue's own finally, so a listener that answers the completion by dispatching again (the stop-nudge does) would claim over a row still running this prompt. It carries the state this turn settled on, because a turn already queued behind it begins before the promise does, and a turn the queue skipped or one that threw settles on nothing and stays as silent as it was.
-    setImmediate(() => { let settled: Session | undefined; void this.queue.enqueue(session.sessionKey, async () => { try { await this.runSession(session, msg, [], WORKFLOW_CONNECTOR, { channel: session.id }, employee); settled = getSession(session.id); } catch (error) { logger.error(`Workflow session ${session.id} dispatch failed: ${String(error)}`); } }, claim).then(() => { if (settled) this.emitWorkflowAttemptCompletion(settled); }); });
+    setImmediate(() => { let settled: Session | undefined; void this.queue.enqueue(session.sessionKey, async () => { try { await this.runSession(session, msg, [], WORKFLOW_CONNECTOR, { channel: session.id }, employee); settled = getSession(session.id); } catch (error) { logger.error(`Workflow session ${session.id} dispatch failed: ${String(error)}`); } }, claim, false, employee.name).then(() => { if (settled) this.emitWorkflowAttemptCompletion(settled); }); });
   }
   async remindWorkflowAttempt(sessionId: string, text: string): Promise<void> {
     const session = getSession(sessionId);
@@ -266,8 +241,12 @@ export class SessionManager {
 
     const sessionId = session.id;
 
-    await this.queue.enqueue(msg.sessionKey, () =>
-      this.runSession(session!, msg, attachmentPaths, connector, target, opts.employee),
+    await this.queue.enqueue(
+      msg.sessionKey,
+      () => this.runSession(session!, msg, attachmentPaths, connector, target, opts.employee),
+      undefined,
+      undefined,
+      session.employee ?? opts.employee?.name,
     );
 
     return { sessionId };
@@ -474,6 +453,7 @@ export class SessionManager {
       // sessions). Safe here because the session is ending — the thread rollout
       // under it is no longer needed. Idempotent.
       removeCodexSessionHome(session.id);
+      removeExecutionStage(session.id);
       logger.info(`Deleted session ${session.id}`);
     }
   }

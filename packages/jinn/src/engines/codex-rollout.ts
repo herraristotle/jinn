@@ -10,7 +10,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { codexSessionHomeDir, realCodexHome } from "./codex.js";
+import { codexSessionHomeDir } from "./codex.js";
+import { realCodexHome } from "./codex-session-home.js";
 
 function sessionsRoot(home: string): string {
   return path.join(home, "sessions");

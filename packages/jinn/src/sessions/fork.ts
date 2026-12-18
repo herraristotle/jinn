@@ -17,7 +17,7 @@ import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { findCodexSessionFile } from "../engines/codex-rollout.js";
 import type { InteractiveClaudeEngine } from "../engines/claude-interactive.js";
 import { HermesRpc } from "../engines/hermes-jsonrpc.js";
-import { resolveClaudeConfigDir } from "../shared/home.js";
+import { claudeProjectDir, findNewJsonlSince, sleep } from "./fork-claude-transcript.js";
 
 export interface ForkResult {
   engineSessionId: string;
@@ -160,60 +160,6 @@ async function forkClaudeSessionInteractive(
 
   logger.info(`Claude interactive fork successful: ${engineSessionId} → ${newSessionId}`);
   return { engineSessionId: newSessionId };
-}
-
-/**
- * Translate a cwd into the Claude project directory key. Claude Code slugifies
- * the cwd by replacing every non-alphanumeric character with "-" (so `~/.jinn`
- * → `…--jinn`, double-dash; spaces/underscores/unicode become "-" too). Must
- * match `findTranscriptForSession` in claude-interactive.ts — otherwise the
- * fork polls a non-existent directory and times out for any cwd containing a
- * dot (every COO/.jinn session).
- */
-export function claudeProjectDir(cwd: string): string {
-  const key = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  return path.join(resolveClaudeConfigDir(), "projects", key);
-}
-
-/** Async sleep — yields the event loop instead of busy-spinning. */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Poll a Claude project transcript directory for a new `.jsonl` file whose
- * mtime is after `sinceMs`. Returns the basename without `.jsonl` (the session
- * id) or `null` on timeout. Async polling with 250ms beats — never blocks the
- * gateway event loop (a chat duplicate would otherwise freeze all WS/HTTP/cron).
- */
-async function findNewJsonlSince(projectDir: string, sinceMs: number, timeoutMs: number): Promise<string | null> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (fs.existsSync(projectDir)) {
-      try {
-        const entries = fs.readdirSync(projectDir);
-        for (const name of entries) {
-          if (!name.endsWith(".jsonl")) continue;
-          const full = path.join(projectDir, name);
-          let st: fs.Stats;
-          try { st = fs.statSync(full); } catch { continue; }
-          // Use birthtime if available, else mtime — either being after sinceMs
-          // indicates a new transcript file created by the fork.
-          const birth = st.birthtimeMs || 0;
-          const mtime = st.mtimeMs || 0;
-          if (birth >= sinceMs || mtime >= sinceMs) {
-            // Heuristic safety: require the file is non-empty (Claude writes
-            // at least the summary/init lines almost immediately).
-            if (st.size > 0) {
-              return name.slice(0, -".jsonl".length);
-            }
-          }
-        }
-      } catch { /* keep polling */ }
-    }
-    await sleep(250);
-  }
-  return null;
 }
 
 /**

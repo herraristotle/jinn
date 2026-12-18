@@ -76,6 +76,9 @@
       "complexity",
       "max-lines-per-function"
     ],
+    "packages/jinn/src/engines/claude-deltas.ts": [
+      "complexity"
+    ],
     "packages/jinn/src/engines/claude-interactive.ts": [
       "complexity",
       "max-lines-per-function"
@@ -86,6 +89,9 @@
     "packages/jinn/src/engines/codex-interactive.ts": [
       "complexity",
       "max-lines-per-function"
+    ],
+    "packages/jinn/src/engines/codex-session-home.ts": [
+      "complexity"
     ],
     "packages/jinn/src/engines/codex.ts": [
       "complexity",
@@ -208,6 +214,9 @@
       "complexity",
       "max-lines-per-function"
     ],
+    "packages/jinn/src/gateway/request-authority.ts": [
+      "complexity"
+    ],
     "packages/jinn/src/gateway/server.ts": [
       "complexity",
       "max-depth",
@@ -316,6 +325,9 @@
       "complexity",
       "max-lines-per-function"
     ],
+    "packages/jinn/src/sessions/context-trim.ts": [
+      "complexity"
+    ],
     "packages/jinn/src/sessions/context.ts": [
       "complexity",
       "max-depth",
@@ -325,9 +337,12 @@
     "packages/jinn/src/sessions/delegation-completion-contract.ts": [
       "complexity"
     ],
+    "packages/jinn/src/sessions/fork-claude-transcript.ts": [
+      "complexity",
+      "max-depth"
+    ],
     "packages/jinn/src/sessions/fork.ts": [
       "complexity",
-      "max-depth",
       "max-lines-per-function"
     ],
     "packages/jinn/src/sessions/manager.ts": [
@@ -340,6 +355,10 @@
       "max-lines-per-function"
     ],
     "packages/jinn/src/sessions/partial-stream.ts": [
+      "complexity",
+      "max-lines-per-function"
+    ],
+    "packages/jinn/src/sessions/rate-limit-fallback.ts": [
       "complexity",
       "max-lines-per-function"
     ],

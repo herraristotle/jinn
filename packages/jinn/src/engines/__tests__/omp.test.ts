@@ -1,5 +1,7 @@
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { EngineResult, StreamDelta } from "../../shared/types.js";
+import type { EngineResult, EngineSkillMount, StreamDelta } from "../../shared/types.js";
+import { SKILLS_DIR } from "../../shared/paths.js";
 import { makeFakeProc, flush, type SpawnCall } from "./support/pi-spawn-harness.js";
 
 const spawnCalls: SpawnCall[] = [];
@@ -14,7 +16,11 @@ vi.mock("node:child_process", () => ({
 
 import { OmpEngine } from "../omp.js";
 
-async function startRun(overrides: { resumeSessionId?: string; onStream?: (d: StreamDelta) => void } = {}) {
+async function startRun(overrides: {
+  resumeSessionId?: string;
+  onStream?: (d: StreamDelta) => void;
+  skillMount?: EngineSkillMount;
+} = {}) {
   const engine = new OmpEngine();
   const promise = engine.run({
     prompt: "hello",
@@ -41,6 +47,14 @@ describe("OmpEngine", () => {
     const idIndex = call.args.indexOf("--session-id");
     expect(call.args[idIndex + 1]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(call.args).toContain("--session-dir");
+  });
+
+  it("mounts only the employee's selected skills and disables discovery", async () => {
+    const { call, promise } = await startRun({ skillMount: { installed: ["alpha", "beta"], selected: ["alpha"] } });
+    expect(call.args).toEqual(expect.arrayContaining(["--no-skills", "--skill", path.join(SKILLS_DIR, "alpha")]));
+    expect(call.args).not.toContain(path.join(SKILLS_DIR, "beta"));
+    call.proc.close(0);
+    await promise;
   });
 
   it("resumes the OMP session id returned by the previous turn", async () => {

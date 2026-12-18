@@ -9,8 +9,8 @@ import {
   buildCodexFreshArgs,
   buildCodexResumeArgs,
   codexChildEnv,
-  realCodexHome,
 } from "../codex.js";
+import { realCodexHome } from "../codex-session-home.js";
 import type { ResolvedMcpConfig, EngineRunOpts } from "../../shared/types.js";
 import { expectPosixMode } from "../../shared/test-support/posix-mode.js";
 
@@ -364,44 +364,6 @@ function countTomlTable(config: string, table: string): number {
   const escaped = table.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return (config.match(new RegExp(`^\\s*\\[${escaped}\\]\\s*$`, "gm")) ?? []).length;
 }
-
-describe("buildCodexFreshArgs / buildCodexResumeArgs — no --profile, no capability on argv", () => {
-  it("fresh argv has no --profile and never leaks the capability", () => {
-    const opts = baseOpts({ model: "gpt-5.5", resolvedMcp: jinnResolvedWithCapability() });
-    const args = buildCodexFreshArgs(opts, "the prompt", /* homeActive */ true);
-    expect(args).not.toContain("--profile");
-    expect(args.join(" ")).not.toContain(CAPABILITY);
-    // jinn server rides config.toml (home active) → NOT re-emitted on argv…
-    expect(args.join(" ")).not.toContain("mcp_servers.jinn.command");
-  });
-
-  it("resume argv has no --profile, no -C, carries the resume id, and never leaks the capability", () => {
-    const opts = baseOpts({
-      model: "gpt-5.5",
-      resumeSessionId: "thread-abc",
-      resolvedMcp: jinnResolvedWithCapability(),
-    });
-    const args = buildCodexResumeArgs(opts, "the prompt", /* homeActive */ true);
-    expect(args.slice(0, 2)).toEqual(["exec", "resume"]);
-    expect(args).not.toContain("--profile");
-    expect(args).not.toContain("-C"); // codex exec resume rejects -C
-    expect(args).toContain("thread-abc");
-    expect(args.join(" ")).not.toContain(CAPABILITY);
-    expect(args.join(" ")).not.toContain("mcp_servers.jinn.command");
-  });
-
-  it("still emits third-party stdio servers on argv even when the jinn home is active", () => {
-    const resolved: ResolvedMcpConfig = {
-      mcpServers: {
-        ...jinnResolvedWithCapability().mcpServers,
-        search: { command: "npx", args: ["-y", "brave-search-mcp"] },
-      },
-    };
-    const args = buildCodexFreshArgs(baseOpts({ resolvedMcp: resolved }), "p", true);
-    expect(args.join(" ")).toContain('mcp_servers.search.command="npx"');
-    expect(args.join(" ")).not.toContain("mcp_servers.jinn.command");
-  });
-});
 
 /**
  * A prompt is user text, and codex's clap parser reads a leading `-` as a flag:

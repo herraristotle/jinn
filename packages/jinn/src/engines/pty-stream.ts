@@ -11,7 +11,6 @@ import type {
   PtyInitialSnapshot,
   PtySnapshotSubscription,
 } from "./pty-view-engine.js";
-import type { PtyHandle } from "./pty-lifecycle.js";
 
 /** Cap for small per-session bookkeeping maps that must survive PTY respawns. */
 export const SESSION_MAP_CAP = 512;
@@ -368,12 +367,4 @@ function positiveInt(value: number | undefined, fallback: number): number {
   return Number.isFinite(value) && value! > 0 ? Math.floor(value!) : fallback;
 }
 
-export function createPtyHandle(proc: pty.IPty): PtyHandle {
-  const handle = {
-    pid: proc.pid,
-    get killed() { return (proc as any)._exitCode != null; },
-    kill: (signal?: string) => { try { proc.kill(signal); } catch { /* already gone */ } },
-  } as PtyHandle;
-  (handle as any)._proc = proc;
-  return handle;
-}
+export { createPtyHandle } from "./pty-handle.js";

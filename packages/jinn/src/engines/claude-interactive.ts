@@ -6,15 +6,16 @@ import { logger } from "../shared/logger.js";
 import { JINN_HOME, CLAUDE_SETTINGS_DIR, HOOK_RELAY_SCRIPT, CLAUDE_LIMITS_DIR } from "../shared/paths.js";
 import { cleanupSessionSettings, writeSessionSettings } from "../shared/claude-settings.js";
 import { resolveBin } from "../shared/resolve-bin.js";
+import { spawnablePtyCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { PtyLifecycleManager, isProcessExitInterruption, processExitInterruption, type PtyHandle } from "./pty-lifecycle.js";
 import { PtyStreamManager, createPtyHandle, setCapped } from "./pty-stream.js";
+import { claudeHookToDeltas, sseEventToDeltas } from "./claude-deltas.js";
 import type { PtyControlEvent, PtyViewEngine, PtyIdleSpawnOpts, PtySnapshotSubscription } from "./pty-view-engine.js";
 import type { HookRegistry, HookPayload } from "../gateway/hook-registry.js";
 import { SsePtyProxy, MAIN_AGENT_SENTINEL, type SseDataEvent, type UpstreamActivityInfo } from "./sse-pty-proxy.js";
-import { neutralizeForPaste } from "../shared/skill-commands.js";
+import { claudeSkillOverrides, neutralizeForPaste } from "../shared/skill-commands.js";
 import { buildPromptWithPlatformContext } from "./platform-context.js";
-import { extractActivityReceiptId } from "../shared/activity-receipts.js";
 import { costOfUsage } from "../shared/model-pricing.js";
 import { claudeResetsAtSeconds } from "../shared/engine-reset-times.js";
 import { writeMcpConfigFile } from "../mcp/resolver.js";
@@ -293,78 +294,6 @@ export function buildInteractiveArgs(o: InteractiveArgsOpts): string[] {
   return args;
 }
 
-export function claudeHookToDeltas(h: Record<string, unknown>): StreamDelta[] {
-  if (h.hook_event_name !== "PostToolUse") return [];
-  const toolName = typeof h.tool_name === "string" ? h.tool_name : undefined;
-  const response = h.tool_response;
-  const responseRecord = response && typeof response === "object" && !Array.isArray(response)
-    ? response as Record<string, unknown>
-    : undefined;
-  const responseText = Array.isArray(responseRecord?.content)
-    ? (responseRecord.content as unknown[])
-        .find((entry) => entry && typeof entry === "object" && (entry as Record<string, unknown>).type === "text")
-    : undefined;
-  const receiptSource = responseText && typeof responseText === "object"
-    ? (responseText as Record<string, unknown>).text
-    : response;
-  const isError = h.is_error === true || responseRecord?.isError === true || responseRecord?.is_error === true;
-  const activityReceiptId = extractActivityReceiptId(receiptSource, { isError });
-  const toolId = typeof h.tool_use_id === "string" && h.tool_use_id ? h.tool_use_id : undefined;
-  return [{
-    type: "tool_result",
-    content: String(h.tool_name ?? ""),
-    toolName,
-    ...(toolId ? { toolId } : {}),
-    ...(activityReceiptId ? { activityReceiptId } : {}),
-  }];
-}
-
-/**
- * Translate one parsed Anthropic SSE `data:` event into StreamDeltas. This is the
- * live streaming source (replacing the old transcript tailer): word-by-word text
- * in true order, tool markers positioned correctly relative to text, and live
- * context tokens from message_start.usage.
- *  - message_start.usage         → `context` (input + cache_read + cache_creation)
- *  - content_block_start tool_use → `tool_use` marker (in-order with text)
- *  - content_block_delta text_delta → incremental `text` (word-by-word)
- * tool_result is NOT in the assistant SSE stream (tools run between messages); the
- * PostToolUse hook supplies that completion marker. input_json_delta / thinking
- * deltas are intentionally not surfaced to the chat pane.
- */
-export function sseEventToDeltas(e: SseDataEvent): StreamDelta[] {
-  switch (e.type) {
-    case "message_start": {
-      const u = (e as any).message?.usage;
-      if (!u) return [];
-      const ctx = Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0);
-      return ctx > 0 ? [{ type: "context", content: String(ctx) }] : [];
-    }
-    case "content_block_start": {
-      const cb = (e as any).content_block;
-      if (cb?.type === "tool_use") {
-        return [{ type: "tool_use", content: String(cb.name ?? "tool"), toolName: String(cb.name ?? "tool"), toolId: String(cb.id ?? "") }];
-      }
-      return [];
-    }
-    case "content_block_delta": {
-      const d = (e as any).delta;
-      if (d?.type === "text_delta" && typeof d.text === "string" && d.text.length > 0) {
-        return [{ type: "text", content: d.text }];
-      }
-      return [];
-    }
-    default:
-      return [];
-  }
-}
-
-/** Claude Code runs auto-compaction (and `/compact`) as an ordinary API call through
- *  this same proxy — same tools, same sentinel system prompt — so it passes every
- *  tee gate and its summarizer output used to stream into the chat as one enormous
- *  `<analysis>…</analysis><summary>This session is being continued…</summary>`
- *  bubble. The reliable marker is that this is the one assistant message that OPENS
- *  with `<analysis>`, so hold each message's first characters until that is decided
- *  and drop the whole message when it matches. */
 const COMPACTION_OPENER = "<analysis>";
 
 /** The other engine meta-tag that must never reach a transcript: a suggested next
@@ -927,7 +856,7 @@ export class InteractiveClaudeEngine implements InterruptibleEngine, PtyViewEngi
   /** Model/effort the live PTY was spawned with, per session. `--model`/`--effort`
    *  apply only at spawn, so a mid-chat switch must cold-respawn rather than reuse
    *  the warm PTY (which would keep running the old model). */
-  private spawnParams = new Map<string, { model?: string; effortLevel?: string; appendApplied?: boolean }>();
+  private spawnParams = new Map<string, { model?: string; effortLevel?: string; appendApplied?: boolean; skillKey?: string }>();
   /** Sessions with a post-failure recovery listener armed (turn settled as an
    *  API error, but the CLI may still finish — a late Stop supersedes). */
   private lateRecovery = new Map<string, { timer: NodeJS.Timeout }>();
@@ -1216,14 +1145,16 @@ export class InteractiveClaudeEngine implements InterruptibleEngine, PtyViewEngi
       const norm = (v?: string) => (!v || v === "default" ? "" : v);
       const modelOrEffortChanged =
         !!prev && (norm(opts.model) !== norm(prev.model) || norm(opts.effortLevel) !== norm(prev.effortLevel));
+      const skillKey = opts.skillMount ? JSON.stringify(opts.skillMount) : "";
+      const skillsChanged = !!prev && prev.skillKey !== skillKey;
       // Idle-spawned PTYs (terminal view) are born WITHOUT --append-system-prompt, so
       // they carry neither the persona/org context nor the main-agent sentinel. Force a
       // cold respawn on the first real turn so it runs on-persona AND streams to the
       // chat pane (the sentinel is what makes the SSE proxy tee). --resume preserves
       // the conversation.
       const missingPrompt = !prev || prev.appendApplied !== true;
-      if (modelOrEffortChanged || missingPrompt) {
-        logger.info(`InteractiveClaudeEngine: cold respawn for ${jinnSessionId} (${modelOrEffortChanged ? "model/effort changed" : "warm PTY missing --append-system-prompt"})`);
+      if (modelOrEffortChanged || skillsChanged || missingPrompt) {
+        logger.info(`InteractiveClaudeEngine: cold respawn for ${jinnSessionId} (${modelOrEffortChanged ? "model/effort changed" : skillsChanged ? "skills changed" : "warm PTY missing --append-system-prompt"})`);
         this.lifecycle.releaseSession(jinnSessionId);
         warm = undefined;
       }
@@ -1233,13 +1164,15 @@ export class InteractiveClaudeEngine implements InterruptibleEngine, PtyViewEngi
     // releaseSession() fires onCleanup → cleanupSessionSettings(), which DELETES this
     // exact file. Writing it earlier meant the model/effort cold-respawn spawned
     // `claude --settings <file>` against a file we'd just unlinked → the CLI/xterm
-    // view showed "Settings file not found". The settings file carries HOOKS only; the
-    // system prompt + main-agent sentinel go via the --append-system-prompt CLI flag at
-    // spawn() (the settings-file appendSystemPrompt KEY is ignored by claude ≥2.1.x).
+    // view showed "Settings file not found". The settings file carries HOOKS and the
+    // per-employee skill visibility; the system prompt + main-agent sentinel go via the
+    // --append-system-prompt CLI flag at spawn() (the settings-file appendSystemPrompt
+    // KEY is ignored by claude ≥2.1.x).
     const settingsPath = writeSessionSettings(CLAUDE_SETTINGS_DIR, jinnSessionId, {
       sessionId: jinnSessionId,
       relayScript: HOOK_RELAY_SCRIPT,
       statusLineDir: CLAUDE_LIMITS_DIR,
+      skillOverrides: claudeSkillOverrides(opts.skillMount),
     });
     // A cold-respawn release cleans the per-session MCP file. Materialize the
     // already-resolved config again at the boundary where Claude will read it.
@@ -1638,14 +1571,20 @@ export class InteractiveClaudeEngine implements InterruptibleEngine, PtyViewEngi
     const bin = resolveBin("claude", opts.bin);
     const geom = this.lastGeom.get(jinnSessionId);
     logger.info(`InteractiveClaudeEngine spawning ${bin} (resume: ${opts.resumeSessionId || "none"}, geom: ${geom ? `${geom.cols}×${geom.rows}` : "default"}, sseProxy: ${port || "off"})`);
-    const proc = pty.spawn(bin, args, {
+    const launch = spawnablePtyCommand(bin, args);
+    const proc = pty.spawn(launch.command, launch.args, {
       name: "xterm-256color",
       cols: geom?.cols ?? 120,
       rows: geom?.rows ?? 40,
       cwd: opts.cwd || JINN_HOME,
       env,
     });
-    this.spawnParams.set(jinnSessionId, { model: opts.model, effortLevel: opts.effortLevel, appendApplied: true });
+    this.spawnParams.set(jinnSessionId, {
+      model: opts.model,
+      effortLevel: opts.effortLevel,
+      appendApplied: true,
+      skillKey: opts.skillMount ? JSON.stringify(opts.skillMount) : "",
+    });
     return this.wireProcToStream(jinnSessionId, proc, port ? proxy : undefined);
   }
 
@@ -1693,7 +1632,8 @@ export class InteractiveClaudeEngine implements InterruptibleEngine, PtyViewEngi
         }
         const env = this.buildPtyEnv(port || undefined, jinnSessionId);
         logger.info(`InteractiveClaudeEngine ensureIdleSpawn for session ${jinnSessionId} (resume ${opts.engineSessionId || "none — fresh"}, geom ${cols}×${rows}, sseProxy: ${port || "off"})`);
-        const proc = pty.spawn(bin, args, {
+        const launch = spawnablePtyCommand(bin, args);
+        const proc = pty.spawn(launch.command, launch.args, {
           name: "xterm-256color",
           cols,
           rows,

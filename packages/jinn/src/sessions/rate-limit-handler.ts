@@ -24,19 +24,17 @@
  */
 
 import type { RateLimitHandlerOpts, RateLimitOutcome } from "./rate-limit-contract.js";
-import { JINN_HOME } from "../shared/paths.js";
-import { sandboxedEngineBin } from "../shared/execution-sandbox.js";
+import { prepareExecution } from "../shared/execution/index.js";
 import { logger } from "../shared/logger.js";
-import { engineAvailable, type EngineName } from "../shared/models.js";
+import { resolveEngineSkillMount } from "../shared/skill-commands.js";
+import { settleLease, substituteWithFallback } from "./rate-limit-fallback.js";
 import {
   computeNextRetryDelayMs, computeRateLimitDeadlineMs, detectRateLimit, nextUnstatedParkDelayMs,
   rateLimitEngineLabel, MAX_UNSTATED_PARK_ATTEMPTS,
 } from "../shared/rateLimit.js";
 import { recordClaudeRateLimit } from "../shared/usageAwareness.js";
-import { readEngineHealth, recordEngineUnavailable, resolveHealthyFallbackEngine } from "../shared/engine-health.js";
-import { beginEngineSubstitution } from "./engine-override.js";
-import { resolveEngineRunMcp } from "./engine-run-mcp.js";
-import { getSession, getMessages, updateSessionForAttempt, nextEngineSessionFields } from "./registry.js";
+import { recordEngineUnavailable } from "../shared/engine-health.js";
+import { getSession, updateSessionForAttempt, nextEngineSessionFields } from "./registry.js";
 import { runtimeSessionSource } from "./context.js";
 
 const WAIT_CANCEL_POLL_MS = 5000;
@@ -65,66 +63,11 @@ export async function handleRateLimit(opts: RateLimitHandlerOpts): Promise<RateL
   recordEngineUnavailable(session.engine, `${engineLabel} usage limit`, rateLimit.resetsAt);
   if (session.engine === "claude") recordClaudeRateLimit(rateLimit.resetsAt);
 
-  // ── Branch A: hand the turn to this engine's chain ─────────────────────────
-  const isUsable = (candidate: EngineName) => engines.has(candidate) && engineAvailable(config, candidate);
-  const substituteName = resolveHealthyFallbackEngine(config, session.engine, isUsable, readEngineHealth());
-  const substituteEngine = substituteName ? engines.get(substituteName) : undefined;
-  if (substituteName && substituteEngine) {
-    const { resumeAt } = computeNextRetryDelayMs(rateLimit.resetsAt);
-    const until = resumeAt ?? new Date(Date.now() + 6 * 60 * 60_000);
-    const syncSince = new Date().toISOString();
-    const substituteLabel = rateLimitEngineLabel(substituteName);
+  const substituted = await substituteWithFallback({
+    session, attemptToken, prompt, systemPrompt, cliFlags, attachments, config, engines, employee, rateLimit, hooks,
+  });
+  if (substituted) return substituted;
 
-    await hooks.onFallbackStart?.({ resumeAt: resumeAt ?? null, until, substitute: substituteName });
-
-    const substitution = beginEngineSubstitution({
-      session, attemptToken, config, employee, substitute: substituteName, until, syncSince,
-      lastError: resumeAt
-        ? `${engineLabel} usage limit — using ${substituteLabel} until ${resumeAt.toISOString()}`
-        : `${engineLabel} usage limit — using ${substituteLabel} temporarily`,
-    });
-    if (!substitution) {
-      await hooks.onCancelled?.();
-      return { kind: "cancelled" };
-    }
-
-    const substituteResume = substitution.resumeSessionId;
-    const history = getMessages(session.id)
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => `${m.role.toUpperCase()}: ${m.content}`);
-    const historyText = history.slice(-12).join("\n\n");
-    const fallbackPrompt = substituteResume
-      ? prompt
-      : `Continue this conversation and respond to the last USER message.\n\nConversation so far:\n\n${historyText}`;
-
-    const fallbackResult = await substituteEngine.run({
-      prompt: fallbackPrompt,
-      resumeSessionId: substituteResume,
-      systemPrompt,
-      cwd: JINN_HOME,
-      // The substitute runs as itself: its own binary, the MCP payload resolved for it,
-      // and a model it actually serves — the limited engine's would be meaningless here.
-      bin: sandboxedEngineBin(config, substituteName, substitution.engineConfig.bin),
-      model: substitution.model ?? substitution.engineConfig.model,
-      effortLevel: substitution.effortLevel,
-      cliFlags: employee?.cliFlags ?? cliFlags,
-      ...resolveEngineRunMcp({ config, employee, engine: substituteName, sessionId: session.id }),
-      attachments: attachments?.length ? attachments : undefined,
-      sessionId: session.id,
-      ...(hooks.onFallbackStream ? { onStream: hooks.onFallbackStream } : {}),
-    });
-
-    // Persist the substitute's thread id so future fallbacks can resume it —
-    // and so the mirror stops lying about which engine the id belongs to.
-    const live = getSession(session.id);
-    if (live && fallbackResult.sessionId) {
-      updateSessionForAttempt(session.id, attemptToken, nextEngineSessionFields(live, substituteName, fallbackResult.sessionId));
-    }
-
-    await hooks.onFallbackComplete?.(fallbackResult);
-
-    return { kind: "fallback", result: fallbackResult };
-  }
   // Nothing usable in the chain — fall through to wait-and-retry.
 
   // ── Branch B: wait-and-retry on the original engine ────────────────────────
@@ -203,23 +146,41 @@ export async function handleRateLimit(opts: RateLimitHandlerOpts): Promise<RateL
         return { kind: "cancelled" };
       }
 
-      const retryResult = await engine.run({
-        prompt,
-        resumeSessionId: currentSession.engineSessionId ?? undefined,
-        systemPrompt,
-        platformContextRefresh,
-        cwd: JINN_HOME,
-        bin: sandboxedEngineBin(config, session.engine, engineConfig.bin),
-        model: currentSession.model ?? engineConfig.model,
-        effortLevel,
-        cliFlags,
-        mcpConfigPath,
-        resolvedMcp,
-        attachments: attachments?.length ? attachments : undefined,
+      const retryLease = await prepareExecution(config.execution, {
+        engineName: session.engine,
+        ...(engineConfig.bin ? { engineBin: engineConfig.bin } : {}),
         sessionId: session.id,
-        source: runtimeSessionSource(session.source),
-        ...(hooks.onRetryStream ? { onStream: hooks.onRetryStream } : {}),
+        ...(mcpConfigPath ? { mcpConfigPath } : {}),
+        ...(resolvedMcp ? { resolvedMcp } : {}),
+        ...(attachments?.length ? { attachments } : {}),
       });
+      let retryResult;
+      try {
+        retryResult = await engine.run({
+          prompt: retryLease.mapText?.(prompt) ?? prompt,
+          resumeSessionId: currentSession.engineSessionId ?? undefined,
+          systemPrompt: systemPrompt && retryLease.mapText
+            ? retryLease.mapText(systemPrompt)
+            : systemPrompt,
+          platformContextRefresh: platformContextRefresh && retryLease.mapText
+            ? retryLease.mapText(platformContextRefresh)
+            : platformContextRefresh,
+          cwd: retryLease.cwd,
+          ...(retryLease.bin ? { bin: retryLease.bin } : {}),
+          model: currentSession.model ?? engineConfig.model,
+          effortLevel,
+          cliFlags,
+          skillMount: resolveEngineSkillMount(employee?.skills),
+          ...(retryLease.mcpConfigPath ? { mcpConfigPath: retryLease.mcpConfigPath } : {}),
+          resolvedMcp: retryLease.resolvedMcp ?? resolvedMcp,
+          attachments: retryLease.attachments?.length ? retryLease.attachments : undefined,
+          sessionId: session.id,
+          source: runtimeSessionSource(session.source),
+          ...(hooks.onRetryStream ? { onStream: hooks.onRetryStream } : {}),
+        });
+      } finally {
+        await settleLease(retryLease);
+      }
 
       const retryInterrupted = retryResult.error?.startsWith("Interrupted");
       const retryRateLimit = !retryInterrupted ? detectRateLimit(retryResult) : { limited: false as const };

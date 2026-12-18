@@ -5,27 +5,18 @@ import { logger } from "../shared/logger.js";
 import { resolveBin } from "../shared/resolve-bin.js";
 import { killProcessTree, spawnableCommand } from "../shared/windows-spawn.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
-import { extractActivityReceiptId } from "../shared/activity-receipts.js";
-import { cleanupOpenCodeConfig, writeOpenCodeMcpConfig, type OpenCodeConfigHandle } from "./opencode-mcp.js";
+import { cleanupOpenCodeConfig, writeOpenCodeConfig, type OpenCodeConfigHandle } from "./opencode-mcp.js";
+import { deliverPrompt, handleStderr, handleStreamLine, type LiveProcess } from "./opencode-stream.js";
 
-interface LiveProcess {
-  proc: ChildProcess;
-  rl: readline.Interface;
-  terminationReason: string | null;
-  resultText: string;
-  turnError: string | null;
-  stderr: string;
-  settled: boolean;
-  resolve: (res: EngineResult) => void;
-  sessionIdOut: string;
-  costUsd: number;
-  contextTokens?: number;
+/** What `run` prepares before spawning: resolved command, prompt, session context. */
+interface PreparedTurn {
+  bin: string;
+  args: string[];
+  prompt: string;
+  env: Record<string, string>;
+  trackingId: string;
   config: OpenCodeConfigHandle;
-  hardTimeout?: NodeJS.Timeout;
 }
-
-const STDERR_MAX = 10 * 1024;
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
  * OpenCode v2 (https://opencode.ai) headless engine.
@@ -92,46 +83,33 @@ export class OpenCodeEngine implements InterruptibleEngine {
       prompt = opts.systemPrompt + "\n\n---\n\n" + prompt;
     }
     const bin = resolveBin("opencode", opts.bin);
-
-    const args = ["run", "--format", "json", "--auto"];
-    if (opts.model) args.push("--model", opts.model);
-    if (opts.resumeSessionId) args.push("--session", opts.resumeSessionId);
-    for (const attachment of opts.attachments ?? []) args.push("--file", attachment);
-    // v2 has no effort flag; effort comes from the model variant in the id.
-    if (opts.cliFlags?.length) args.push(...opts.cliFlags);
+    const args = this.buildRunArgs(opts);
     if (opts.mcpConfigPath) logger.debug("OpenCode engine ignores mcpConfigPath; it consumes resolvedMcp directly");
 
-    const config = writeOpenCodeMcpConfig(opts.resolvedMcp, trackingId);
-    const cleanEnv: Record<string, string> = {
-      ...buildEngineChildEnv(process.env, { scrubClaudeCode: true, scrubCodex: true }),
-      // Never let a turn write opencode.json into the user's project.
-      OPENCODE_DISABLE_PROJECT_CONFIG: "true",
-    };
-    if (config.attached) cleanEnv.OPENCODE_CONFIG = config.configPath;
+    const config = writeOpenCodeConfig(opts.resolvedMcp, trackingId, opts.skillMount);
+    const cleanEnv = this.buildChildEnv(config);
 
     logger.info(
       `OpenCode engine starting: ${bin} --model ${opts.model ?? "(default)"}` +
         ` (resume: ${opts.resumeSessionId || "none"})`,
     );
 
+    return this.spawnTurn(opts, { bin, args, prompt, env: cleanEnv, trackingId, config });
+  }
+
+  private spawnTurn(opts: EngineRunOpts, turn: PreparedTurn): Promise<EngineResult> {
+    const { bin, args, prompt, env, trackingId, config } = turn;
     return new Promise((resolve, reject) => {
       const launch = spawnableCommand(bin, args);
       const proc = spawn(launch.command, launch.args, {
         ...launch.options,
         cwd: opts.cwd,
-        env: cleanEnv,
+        env,
         stdio: ["pipe", "pipe", "pipe"],
         detached: process.platform !== "win32",
       });
 
-      if (proc.stdin) {
-        proc.stdin.on("error", (err: Error) => {
-          logger.warn(`OpenCode engine could not write the prompt to stdin for ${trackingId}: ${err.message}`);
-        });
-        proc.stdin.end(prompt);
-      } else {
-        logger.error(`OpenCode engine spawned without a stdin pipe for ${trackingId}; the prompt cannot be delivered`);
-      }
+      deliverPrompt(proc, prompt, trackingId);
 
       const rl = readline.createInterface({ input: proc.stdout, terminal: false });
       const live: LiveProcess = {
@@ -148,108 +126,15 @@ export class OpenCodeEngine implements InterruptibleEngine {
         config,
       };
       this.liveProcesses.set(trackingId, live);
-      live.hardTimeout = setTimeout(() => {
-        const l = this.liveProcesses.get(trackingId);
-        if (!l || l.settled) return;
-        l.terminationReason = "OpenCode turn timed out";
-        logger.warn(`OpenCode turn timed out for session ${trackingId}; terminating process`);
-        this.signalProcess(l.proc, "SIGTERM");
-        setTimeout(() => {
-          if (l.proc.exitCode === null) this.signalProcess(l.proc, "SIGKILL");
-        }, 2000).unref?.();
-      }, TURN_TIMEOUT_MS);
-      live.hardTimeout.unref?.();
 
       const onStream = opts.onStream || null;
-      rl.on("line", (line) => {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        let parsed: Record<string, unknown>;
-        try {
-          parsed = JSON.parse(trimmed);
-        } catch {
-          logger.debug(`[opencode stream] unparseable line: ${trimmed.slice(0, 100)}`);
-          return;
-        }
-        if (!parsed || typeof parsed !== "object") return;
-        if (typeof parsed.sessionID === "string" && parsed.sessionID) live.sessionIdOut = parsed.sessionID;
-
-        const part = parsed.part && typeof parsed.part === "object" && !Array.isArray(parsed.part)
-          ? parsed.part as Record<string, unknown>
-          : undefined;
-
-        switch (parsed.type) {
-          case "text": {
-            const text = typeof part?.text === "string" ? part.text : "";
-            if (!text) break;
-            live.resultText = text;
-            if (onStream) onStream({ type: "text", content: text });
-            break;
-          }
-          case "tool_use": {
-            if (!part || !onStream) break;
-            const toolName = typeof part.tool === "string" ? part.tool : undefined;
-            const state = part.state && typeof part.state === "object"
-              ? part.state as Record<string, unknown>
-              : {};
-            const input = state.input && typeof state.input === "object" && !Array.isArray(state.input)
-              ? state.input as Record<string, unknown>
-              : {};
-            const detail = input.command ?? input.path ?? input.file_path ?? input.pattern;
-            onStream({
-              type: "tool_use",
-              content: toolName ? `${toolName}${typeof detail === "string" ? `: ${detail}` : ""}` : "Running tool",
-              toolName,
-              toolId: typeof part.id === "string" ? part.id : undefined,
-            });
-            const output = typeof state.output === "string" ? state.output : "";
-            if (output && state.status === "completed") {
-              const activityReceiptId = extractActivityReceiptId(output, { isError: false });
-              onStream({
-                type: "tool_result",
-                content: output.slice(0, 1000),
-                toolName,
-                toolId: typeof part.id === "string" ? part.id : undefined,
-                ...(activityReceiptId ? { activityReceiptId } : {}),
-              });
-            }
-            break;
-          }
-          case "step_finish": {
-            const cost = typeof part?.cost === "number" && Number.isFinite(part.cost) ? part.cost : 0;
-            live.costUsd += cost;
-            const tokens = part?.tokens && typeof part.tokens === "object" ? part.tokens as Record<string, unknown> : undefined;
-            if (tokens) {
-              const cache = tokens.cache && typeof tokens.cache === "object" ? tokens.cache as Record<string, unknown> : {};
-              const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-              const context = n(tokens.input) + n(cache.read) + n(cache.write);
-              if (context > 0) live.contextTokens = context;
-            }
-            break;
-          }
-          case "error": {
-            const err = parsed.error;
-            const message = err && typeof err === "object"
-              ? String((err as Record<string, unknown>).message ?? (err as Record<string, unknown>).name ?? "")
-              : typeof err === "string" ? err : "";
-            if (message) live.turnError = message;
-            break;
-          }
-        }
-      });
-
-      proc.stderr.on("data", (d: Buffer) => {
-        const chunk = d.toString();
-        live.stderr = (live.stderr + chunk).slice(-STDERR_MAX);
-        for (const l of chunk.trim().split("\n").filter(Boolean)) logger.debug(`[opencode stderr] ${l}`);
-      });
-
+      rl.on("line", (line) => handleStreamLine(live, line, onStream));
+      proc.stderr.on("data", (d: Buffer) => handleStderr(live, d));
       proc.on("close", (code) => this.settle(trackingId, code));
       proc.on("error", (err) => {
         const l = this.liveProcesses.get(trackingId);
         if (!l || l.settled) return;
         l.settled = true;
-        this.clearTimers(l);
         cleanupOpenCodeConfig(l.config);
         this.liveProcesses.delete(trackingId);
         reject(new Error(`Failed to spawn OpenCode CLI: ${err.message}`));
@@ -257,11 +142,30 @@ export class OpenCodeEngine implements InterruptibleEngine {
     });
   }
 
+  private buildRunArgs(opts: EngineRunOpts): string[] {
+    const args = ["run", "--format", "json", "--auto"];
+    if (opts.model) args.push("--model", opts.model);
+    if (opts.resumeSessionId) args.push("--session", opts.resumeSessionId);
+    for (const attachment of opts.attachments ?? []) args.push("--file", attachment);
+    // v2 has no effort flag; effort comes from the model variant in the id.
+    if (opts.cliFlags?.length) args.push(...opts.cliFlags);
+    return args;
+  }
+
+  private buildChildEnv(config: OpenCodeConfigHandle): Record<string, string> {
+    const cleanEnv: Record<string, string> = {
+      ...buildEngineChildEnv(process.env, { scrubClaudeCode: true, scrubCodex: true }),
+      // Never let a turn write opencode.json into the user's project.
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true",
+    };
+    if (config.attached) cleanEnv.OPENCODE_CONFIG = config.configPath;
+    return cleanEnv;
+  }
+
   private settle(trackingId: string, code: number | null): void {
     const live = this.liveProcesses.get(trackingId);
     if (!live || live.settled) return;
     live.settled = true;
-    this.clearTimers(live);
     cleanupOpenCodeConfig(live.config);
     try {
       live.rl.close();
@@ -276,7 +180,10 @@ export class OpenCodeEngine implements InterruptibleEngine {
       }
     }
     this.liveProcesses.delete(trackingId);
+    this.resolveOutcome(live, code);
+  }
 
+  private resolveOutcome(live: LiveProcess, code: number | null): void {
     if (live.terminationReason) {
       live.resolve({ sessionId: live.sessionIdOut, result: "", error: live.terminationReason });
       return;
@@ -301,11 +208,6 @@ export class OpenCodeEngine implements InterruptibleEngine {
       ...(live.costUsd > 0 ? { cost: live.costUsd } : {}),
       error: errMsg,
     });
-  }
-
-  private clearTimers(live: LiveProcess): void {
-    clearTimeout(live.hardTimeout);
-    live.hardTimeout = undefined;
   }
 
   private signalProcess(proc: ChildProcess, signal: NodeJS.Signals): void {

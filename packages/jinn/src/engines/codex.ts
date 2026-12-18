@@ -1,14 +1,17 @@
 import { extractCodexContextTokens, extractCodexTokenUsage, codexUsageDelta, lastCodexTranscriptContextTokens, type CodexTokenUsage } from './codex-usage.js';
 export { extractCodexContextTokens, extractCodexTokenUsage, codexUsageDelta, lastCodexTranscriptContextTokens, type CodexTokenUsage } from './codex-usage.js';
 import fs from "node:fs";
-import os from "node:os";
+import {
+  linkSharedCodexHomeDirs, linkSharedCodexHomeFiles, materializeCodexSkills, realCodexHome,
+  SHARED_CODEX_HOME_DIRS, SHARED_CODEX_HOME_FILES,
+} from "./codex-session-home.js";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
-import type { InterruptibleEngine, EngineRunOpts, EngineResult, StreamDelta, ResolvedMcpConfig, McpServerStdioConfig } from "../shared/types.js";
+import type { InterruptibleEngine, EngineRunOpts, EngineResult, StreamDelta, ResolvedMcpConfig, McpServerStdioConfig, EngineSkillMount } from "../shared/types.js";
 import { logger } from "../shared/logger.js";
 import { resolveBin } from "../shared/resolve-bin.js";
 import { killProcessTree, spawnableCommand } from "../shared/windows-spawn.js";
-import { CODEX_HOMES_DIR } from "../shared/paths.js";
+import { CODEX_HOMES_DIR, SKILLS_DIR } from "../shared/paths.js";
 import { buildEngineChildEnv } from "../shared/child-env.js";
 import { costOfUsage } from "../shared/model-pricing.js";
 import { buildPromptWithPlatformContext } from "./platform-context.js";
@@ -18,10 +21,6 @@ import {
   codexRateLimitFor,
 } from "./codex-transcript.js";
 
-
-// Hard backstop so a genuinely stuck turn (no terminal event ever) can't hang
-// forever. This is not a normal turn limit; long-running work can span days.
-const TURN_TIMEOUT_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface LiveProcess {
   proc: ChildProcess;
@@ -132,81 +131,6 @@ export interface CodexSessionHome {
   cleanup: () => void;
 }
 
-function pathIsInsideOrEqual(child: string, parent: string): boolean {
-  const childPath = path.resolve(child);
-  const parentPath = path.resolve(parent);
-  const relative = path.relative(parentPath, childPath);
-  return relative === "" || (!!relative && !relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
-/** The operator's real codex home — source of `auth.json` + base `config.toml`. */
-export function realCodexHome(codexHomesBaseDir: string = CODEX_HOMES_DIR): string {
-  const envHome = process.env.CODEX_HOME?.trim();
-  if (envHome && !pathIsInsideOrEqual(envHome, codexHomesBaseDir)) return envHome;
-  return path.join(os.homedir(), ".codex");
-}
-
-// Codex normally lets all concurrent CLI processes share these directories in
-// ~/.codex. Keeping private copies inside every Jinn session home only multiplies
-// remote plugin checkouts and caches; none of them is required to locate or
-// resume a session thread. Session rollouts and SQLite state remain private.
-const SHARED_CODEX_HOME_DIRS = ["plugins", "cache", "skills", "vendor_imports", ".tmp"] as const;
-
-// Same idea, for shared assets that are FILES. They cannot ride
-// SHARED_CODEX_HOME_DIRS: that path mkdir's its target, which would plant a bogus
-// directory of this name inside the operator's real codex home.
-const SHARED_CODEX_HOME_FILES = ["models_cache.json"] as const;
-
-function linkSharedCodexHomeDirs(sessionHome: string, realHome: string): void {
-  for (const name of SHARED_CODEX_HOME_DIRS) {
-    const shared = path.join(realHome, name);
-    const link = path.join(sessionHome, name);
-    try {
-      fs.mkdirSync(shared, { recursive: true, mode: 0o700 });
-      let alreadyLinked = false;
-      try {
-        const stat = fs.lstatSync(link);
-        alreadyLinked =
-          stat.isSymbolicLink() &&
-          path.resolve(path.dirname(link), fs.readlinkSync(link)) === path.resolve(shared);
-      } catch { /* missing link — create it below */ }
-      if (alreadyLinked) continue;
-
-      // Safe for legacy overlays: rmSync removes a symlink itself rather than
-      // following it, and this runs before the session's next Codex process starts.
-      fs.rmSync(link, { recursive: true, force: true });
-      fs.symlinkSync(shared, link, process.platform === "win32" ? "junction" : "dir");
-    } catch (err) {
-      logger.warn(`Codex per-session home: could not share ${name} (${err instanceof Error ? err.message : err})`);
-    }
-  }
-}
-
-function linkSharedCodexHomeFiles(sessionHome: string, realHome: string): void {
-  for (const name of SHARED_CODEX_HOME_FILES) {
-    const shared = path.join(realHome, name);
-    const link = path.join(sessionHome, name);
-    try {
-      // Never create the target: codex writes these caches itself, and an empty
-      // placeholder would be worse than no link at all.
-      if (!fs.existsSync(shared)) continue;
-      let alreadyLinked = false;
-      try {
-        const stat = fs.lstatSync(link);
-        alreadyLinked =
-          stat.isSymbolicLink() &&
-          path.resolve(path.dirname(link), fs.readlinkSync(link)) === path.resolve(shared);
-      } catch { /* missing link — create it below */ }
-      if (alreadyLinked) continue;
-
-      fs.rmSync(link, { recursive: true, force: true });
-      fs.symlinkSync(shared, link);
-    } catch (err) {
-      logger.warn(`Codex per-session home: could not share ${name} (${err instanceof Error ? err.message : err})`);
-    }
-  }
-}
-
 function tomlString(value: string): string {
   return JSON.stringify(value);
 }
@@ -261,18 +185,21 @@ export function codexSessionHomeDir(sessionId: string, baseDir: string = CODEX_H
 /**
  * Ensure the per-session CODEX_HOME overlay exists and its `config.toml` carries
  * the builtin-jinn MCP stanza. Idempotent across turns; the `config.toml` is
- * REWRITTEN each turn so a rotated capability takes effect. Returns `undefined`
- * (→ default ~/.codex home, jinn MCP via argv) when there is no builtin-jinn
- * server carrying a capability token — third-party / no-capability behaviour is
- * unchanged.
+ * REWRITTEN each turn so a rotated capability takes effect. An explicit
+ * `skillMount` also materializes a filtered `skills/` directory, even when no
+ * builtin-jinn server is attached. Returns `undefined` (→ default ~/.codex
+ * home, jinn MCP via argv) when there is neither a capability-bearing jinn
+ * server nor a narrowed skill list — third-party / no-capability behaviour is
+ * otherwise unchanged.
  */
 export function prepareCodexSessionHome(
   resolvedMcp: ResolvedMcpConfig | undefined,
   sessionId: string,
-  opts: { baseDir?: string } = {},
+  opts: { baseDir?: string; skillMount?: EngineSkillMount; skillSourceDir?: string } = {},
 ): CodexSessionHome | undefined {
   const spec = resolvedMcp?.mcpServers?.jinn as (McpServerStdioConfig & { url?: unknown }) | undefined;
-  if (!spec || typeof spec.command !== "string" || spec.url !== undefined || !spec.env?.JINN_SESSION_CAPABILITY) {
+  const hasCapability = !!spec && typeof spec.command === "string" && spec.url === undefined && !!spec.env?.JINN_SESSION_CAPABILITY;
+  if (!hasCapability && !opts.skillMount) {
     return undefined;
   }
 
@@ -284,8 +211,12 @@ export function prepareCodexSessionHome(
   // Symlink auth.json back to the real codex home so login (and token refreshes)
   // propagate — the overlay never owns credentials.
   const realHome = realCodexHome(baseDir);
-  linkSharedCodexHomeDirs(home, realHome);
+  const skillMount = opts.skillMount;
+  linkSharedCodexHomeDirs(home, realHome, skillMount ? new Set(["skills"]) : undefined);
   linkSharedCodexHomeFiles(home, realHome);
+  if (skillMount) {
+    materializeCodexSkills(home, realHome, skillMount, opts.skillSourceDir ?? SKILLS_DIR);
+  }
   const realAuth = path.join(realHome, "auth.json");
   const linkAuth = path.join(home, "auth.json");
   if (fs.existsSync(realAuth)) {
@@ -331,7 +262,9 @@ export function prepareCodexSessionHome(
     if (fs.existsSync(realConfig)) baseConfig = fs.readFileSync(realConfig, "utf8");
   } catch { /* no base config — fine, start empty */ }
   const cleanBaseConfig = stripJinnMcpStanzas(baseConfig);
-  const merged = (cleanBaseConfig.trimEnd() + "\n\n" + buildJinnMcpStanza("jinn", spec)).replace(/^\n+/, "");
+  const merged = hasCapability && spec
+    ? (cleanBaseConfig.trimEnd() + "\n\n" + buildJinnMcpStanza("jinn", spec)).replace(/^\n+/, "")
+    : cleanBaseConfig.trimEnd();
   const cfgPath = path.join(home, "config.toml");
   fs.writeFileSync(cfgPath, merged, { mode: 0o600 });
   try { fs.chmodSync(cfgPath, 0o600); } catch { /* best effort */ }
@@ -543,7 +476,10 @@ export class CodexEngine implements InterruptibleEngine {
     // its 0600 config.toml, off argv) and hosts the thread rollout. Ensured every
     // turn (idempotent); NOT cleaned up per-turn — the dir must persist so resume
     // finds the rollout. Session-end teardown removes it (manager.resetSession).
-    const sessionHome = prepareCodexSessionHome(opts.resolvedMcp, sessionId, { baseDir: this.opts.codexHomesBaseDir });
+    const sessionHome = prepareCodexSessionHome(opts.resolvedMcp, sessionId, {
+      baseDir: this.opts.codexHomesBaseDir,
+      ...(opts.skillMount ? { skillMount: opts.skillMount } : {}),
+    });
     const homeActive = !!sessionHome;
     const transcriptSessionsDir = sessionHome
       ? path.join(sessionHome.home, "sessions")
@@ -587,7 +523,6 @@ export class CodexEngine implements InterruptibleEngine {
         ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
       let latestTotalUsage: CodexTokenUsage | undefined;
       let lineBuf = "";
-      let hardTimeout: NodeJS.Timeout | undefined;
       let terminalSettleTimer: NodeJS.Timeout | undefined;
       let nativeAgentTimer: NodeJS.Timeout | undefined;
       let nativeInterrupted = false;
@@ -596,7 +531,6 @@ export class CodexEngine implements InterruptibleEngine {
       const STDERR_MAX = 10 * 1024; // 10KB rolling window for error reporting
 
       const clearTimers = () => {
-        if (hardTimeout) { clearTimeout(hardTimeout); hardTimeout = undefined; }
         if (terminalSettleTimer) { clearTimeout(terminalSettleTimer); terminalSettleTimer = undefined; }
         if (nativeAgentTimer) { clearInterval(nativeAgentTimer); nativeAgentTimer = undefined; }
       };
@@ -684,20 +618,6 @@ export class CodexEngine implements InterruptibleEngine {
         if (terminalSeen && !nativeAgents.active) scheduleTerminalSettle();
       }, 500);
       nativeAgentTimer.unref?.();
-
-      hardTimeout = setTimeout(() => {
-        if (settled) return;
-        const live = this.liveProcesses.get(sessionId);
-        if (live) live.terminationReason = "Codex turn timed out";
-        logger.warn(`Codex turn timed out after ${TURN_TIMEOUT_MS}ms for session ${sessionId}; terminating process`);
-        // Group-kill (signalProcess uses process.kill(-pid)) tears down any lingering
-        // grandchild too, so close fires and settle() reports the termination reason.
-        this.signalProcess(proc, "SIGTERM");
-        setTimeout(() => {
-          if (proc.exitCode === null) this.signalProcess(proc, "SIGKILL");
-        }, 2000).unref?.();
-      }, TURN_TIMEOUT_MS);
-      hardTimeout.unref?.();
 
       proc.stdout.on("data", (d: Buffer) => {
         lineBuf += d.toString();

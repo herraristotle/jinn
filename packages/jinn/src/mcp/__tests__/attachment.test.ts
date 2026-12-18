@@ -35,7 +35,7 @@ import type { Employee, McpGlobalConfig } from "../../shared/types.js";
  */
 
 const emp = (extra: Partial<Employee> = {}): Employee =>
-  ({ name: "e", displayName: "E", department: "d", rank: "senior", engine: "codex", model: "m", persona: "p", ...extra }) as Employee;
+  ({ name: "e", displayName: "E", department: "d",engine: "codex", model: "m", persona: "p", ...extra }) as Employee;
 
 /** A passed gate — required for ANY positive decision since the fix. */
 const OK = { ok: true as const };

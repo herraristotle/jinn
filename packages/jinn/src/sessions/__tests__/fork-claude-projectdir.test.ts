@@ -26,7 +26,7 @@ vi.mock("node:os", async (importOriginal) => {
   };
 });
 
-import { claudeProjectDir } from "../fork.js";
+import { claudeProjectDir } from "../fork-claude-transcript.js";
 
 describe("claudeProjectDir", () => {
   // Resolved like claudeProjectDir() does, or the expectation misses the drive letter

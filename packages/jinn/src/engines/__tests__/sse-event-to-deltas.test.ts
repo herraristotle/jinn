@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 // unit test stays CI-portable (no native binding needed).
 vi.mock("node-pty", () => ({ spawn: vi.fn() }));
 
-import { sseEventToDeltas } from "../claude-interactive.js";
+import { sseEventToDeltas } from "../claude-deltas.js";
 
 describe("sseEventToDeltas (Item D — SSE → StreamDelta mapping)", () => {
   it("maps message_start.usage to a context delta (input + cache_read + cache_creation)", () => {

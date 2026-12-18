@@ -17,7 +17,7 @@ vi.mock("../../shared/logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { mergeTransportMeta } from "../manager.js";
+import { mergeTransportMeta } from "../transport-meta.js";
 
 describe("mergeTransportMeta", () => {
   it("keeps existing meta when incoming is undefined (no wipe)", () => {

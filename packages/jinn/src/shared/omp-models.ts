@@ -26,28 +26,45 @@ export function parseOmpModels(output: string): ModelInfo[] {
   const out: ModelInfo[] = [];
   const seen = new Set<string>();
   for (const raw of models) {
-    if (!raw || typeof raw !== "object") continue;
-    const m = raw as Record<string, unknown>;
-    if (m.kind !== undefined && m.kind !== "chat") continue;
-    const provider = typeof m.provider === "string" ? m.provider : "";
-    const id = typeof m.id === "string" ? m.id : "";
-    const selector = typeof m.selector === "string" && m.selector ? m.selector : provider && id ? `${provider}/${id}` : id;
-    if (!selector || seen.has(selector)) continue;
-    seen.add(selector);
-
-    const thinking = Array.isArray(m.thinking)
-      ? m.thinking.filter((level): level is string => typeof level === "string" && level.length > 0)
-      : [];
-    const contextWindow = typeof m.contextWindow === "number" && m.contextWindow > 0 ? m.contextWindow : undefined;
-    out.push({
-      id: selector,
-      label: selector,
-      supportsEffort: thinking.length > 0,
-      effortLevels: thinking,
-      ...(contextWindow ? { contextWindow } : {}),
-    });
+    const model = parseModelRecord(raw);
+    if (!model || seen.has(model.id)) continue;
+    seen.add(model.id);
+    out.push(model);
   }
   return out;
+}
+
+/** The selector a session passes to `--model`: the payload's own selector when
+ *  present, else `provider/id`, else the bare id. */
+function modelSelector(m: Record<string, unknown>): string {
+  const provider = typeof m.provider === "string" ? m.provider : "";
+  const id = typeof m.id === "string" ? m.id : "";
+  if (typeof m.selector === "string" && m.selector) return m.selector;
+  return provider && id ? `${provider}/${id}` : id;
+}
+
+/** Thinking levels worth exposing; a non-string entry is payload noise. */
+function thinkingLevels(m: Record<string, unknown>): string[] {
+  if (!Array.isArray(m.thinking)) return [];
+  return m.thinking.filter((level): level is string => typeof level === "string" && level.length > 0);
+}
+
+/** Normalize one payload record; null when it is not a selectable chat model. */
+function parseModelRecord(raw: unknown): ModelInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  if (m.kind !== undefined && m.kind !== "chat") return null;
+  const selector = modelSelector(m);
+  if (!selector) return null;
+  const thinking = thinkingLevels(m);
+  const contextWindow = typeof m.contextWindow === "number" && m.contextWindow > 0 ? m.contextWindow : undefined;
+  return {
+    id: selector,
+    label: selector,
+    supportsEffort: thinking.length > 0,
+    effortLevels: thinking,
+    ...(contextWindow ? { contextWindow } : {}),
+  };
 }
 
 export async function discoverOmpModels(bin: string): Promise<ModelInfo[]> {

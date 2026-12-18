@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { StreamDelta } from "../../shared/types.js";
+import fs from "node:fs";
+import type { EngineSkillMount, StreamDelta } from "../../shared/types.js";
 import { makeFakeProc, flush, type SpawnCall } from "./support/pi-spawn-harness.js";
 
 const spawnCalls: SpawnCall[] = [];
@@ -14,7 +15,11 @@ vi.mock("node:child_process", () => ({
 
 import { OpenCodeEngine } from "../opencode.js";
 
-async function startRun(overrides: { resumeSessionId?: string; onStream?: (d: StreamDelta) => void } = {}) {
+async function startRun(overrides: {
+  resumeSessionId?: string;
+  onStream?: (d: StreamDelta) => void;
+  skillMount?: EngineSkillMount;
+} = {}) {
   const engine = new OpenCodeEngine();
   const promise = engine.run({
     prompt: "hello",
@@ -39,6 +44,22 @@ describe("OpenCodeEngine", () => {
     expect(call.opts).toMatchObject({
       env: expect.objectContaining({ OPENCODE_DISABLE_PROJECT_CONFIG: "true" }),
     });
+  });
+
+  it("denies unselected skills in the per-session config", async () => {
+    const { call, promise } = await startRun({
+      skillMount: { installed: ["alpha", "beta", "gamma"], selected: ["beta"] },
+    });
+    const env = call.opts as { env?: Record<string, string> };
+    const configPath = env.env?.OPENCODE_CONFIG;
+    expect(configPath).toBeTruthy();
+    const config = JSON.parse(fs.readFileSync(configPath!, "utf-8"));
+    expect(config.permissions).toEqual([
+      { action: "skill", resource: "alpha", effect: "deny" },
+      { action: "skill", resource: "gamma", effect: "deny" },
+    ]);
+    call.proc.close(0);
+    await promise;
   });
 
   it("resumes an OpenCode session by id", async () => {

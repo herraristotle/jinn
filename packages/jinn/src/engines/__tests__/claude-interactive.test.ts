@@ -3,14 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// claude-interactive.ts imports node-pty at the top level. node-pty loads its
-// native module at import time and that fails on Linux CI runners (looks for
-// prebuilds/linux-x64/pty.node under a wrong relative path). TurnResolver is a
-// pure-JS class with zero PTY dependency, so mocking the module keeps the test
-// focused and CI-portable.
+// claude-interactive.ts imports node-pty at the top level; node-pty loads its
+// native module at import time, which fails on Linux CI runners (it looks for
+// prebuilds/linux-x64/pty.node under a wrong path). TurnResolver is pure JS
+// with zero PTY dependency, so mocking keeps the test focused and CI-portable.
 vi.mock("node-pty", () => ({ spawn: vi.fn() }));
 
-import { SUBMIT_ACK_HOOKS, InteractiveClaudeEngine, TurnResolver, buildAttachmentSuffix, buildInteractiveArgs, claudeHookToDeltas, computeInteractiveCost, neutralizeImagePathsForPaste, pasteAndSubmit, sanitizeAssistantText, shouldSettleStalledTurn, stripSuggestionBlocks, sumTranscriptUsage } from "../claude-interactive.js";
+import { SUBMIT_ACK_HOOKS, InteractiveClaudeEngine, TurnResolver, buildAttachmentSuffix, buildInteractiveArgs, computeInteractiveCost, neutralizeImagePathsForPaste, pasteAndSubmit, sanitizeAssistantText, shouldSettleStalledTurn, stripSuggestionBlocks, sumTranscriptUsage } from "../claude-interactive.js";
+import { claudeHookToDeltas } from "../claude-deltas.js";
 import { costOfUsage } from "../../shared/model-pricing.js";
 import { MAIN_AGENT_SENTINEL } from "../sse-pty-proxy.js";
 import { buildPromptWithPlatformContext } from "../platform-context.js";

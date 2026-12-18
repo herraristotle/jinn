@@ -2,16 +2,13 @@ import { logger } from "../shared/logger.js";
 import type { Employee, ModelRegistry, WorkflowAttemptCompletion } from "../shared/types.js";
 import { TODO_ID_PATTERN } from "../work-items/id.js";
 import { approvalDescription } from "./approval-description.js";
-import { interpolateWorkflowPrompt, resolveBinding } from "./bindings.js";
-import { buildNodeContract } from "./contract.js";
-import { continuationPrompt } from "./employee-continuation.js";
-import { bindingContext, hasSubstitute, resolveDispatch, resolveString, type DispatchResolutionDeps } from "./node-dispatch.js";
-import { canNeverActivate, edgeActivated, incoming, mergeReady, nodeRun, terminalNode, upstreamSessions } from "./run-graph.js";
+import { hasSubstitute, resolveDispatch, type DispatchResolutionDeps } from "./node-dispatch.js";
+import { approvalRef, composeEmployeePrompt, conditionPort, endOutput, inputFor, mergeOutput, waitPark } from "./node-io.js";
+import { canNeverActivate, edgeActivated, incoming, mergeReady, nodeRun, terminalNode } from "./run-graph.js";
 import { commentReplyOutput, waitDueOutput } from "./wait-comment-output.js";
 import type {
   ConditionNode,
   EmployeeNode,
-  EndNode,
   JsonValue,
   ApprovalNode,
   WaitNode,
@@ -24,7 +21,6 @@ import { openRestartReplacement, restartExhaustedFailure, restartsOn } from "./r
 import { fanoutOutput, parseWorkflowOutput, validateSubmittedFields, WorkflowOutputError } from "./output.js";
 import { fanoutConcurrencyRecord } from "./capacity.js";
 import { mutexHolder, recordMutexWaits, wakeMutexWaiters } from "./node-mutex.js";
-import { predicatesHold } from "./predicates.js";
 import { completeBoundTodo, landingShortfall, reachedSuccessEnd, type WorkflowLandingVerifier } from "./run-closure.js";
 import { callChildren, childTerminal, fanoutInput, fanoutPlan, iterationSettings, iterationStep, validateFanoutChildren,
   type FanoutPlan, type IterationStep } from "./workflow-call.js";
@@ -95,66 +91,6 @@ type NodeAction =
   | { kind: "fanout" | "iterate"; node: WorkflowCallNode }
   | { kind: "dispatch"; node: EmployeeNode; config: ResolvedEmployeeConfig };
 
-function composeEmployeePrompt(run: WorkflowRunDetail, node: EmployeeNode, continued: boolean): string {
-  const prompt = interpolateWorkflowPrompt(continuationPrompt(node, continued), bindingContext(run));
-  return `${prompt}\n\n---\n${buildNodeContract(node, upstreamSessions(run, node.id))}`;
-}
-function conditionPort(run: WorkflowRunDetail, node: ConditionNode): string {
-  const context = bindingContext(run);
-  return node.config.cases.find((item) => predicatesHold(item.all, context))?.port
-    ?? node.config.defaultPort;
-}
-function inputFor(run: WorkflowRunDetail, nodeId: string): JsonValue {
-  const outputs = incoming(run, nodeId).filter((edge) => edgeActivated(run, edge))
-    .map((edge) => nodeRun(run, edge.from.nodeId).output).filter((output): output is WorkflowNodeOutput => output !== undefined);
-  return outputs.length === 1 ? outputs[0] as unknown as JsonValue : run.input;
-}
-function mergeOutput(run: WorkflowRunDetail, nodeId: string): WorkflowNodeOutput {
-  const values = incoming(run, nodeId).filter((edge) => edgeActivated(run, edge)).map((edge) => {
-    const output = nodeRun(run, edge.from.nodeId).output;
-    return [edge.from.nodeId, output ?? { text: "", fields: {} }] as const;
-  });
-  return { text: "", fields: { byNode: Object.fromEntries(values) as unknown as JsonValue } };
-}
-function approvalRef(run: WorkflowRunDetail, node: ApprovalNode): string | undefined {
-  return node.config.approver ? resolveString(node.config.approver, bindingContext(run), "Workflow approver") : undefined;
-}
-/** What a Wait node writes when it parks. `resumeAt` is the instant it stops
- *  waiting unprompted: the scheduled resume for `duration` and `until`, and the
- *  timeout ceiling for `todo-comment`, which an operator reply pre-empts. */
-function waitPark(run: WorkflowRunDetail, node: WaitNode, now: string):
-{ resumeAt: string; resolvedConfig?: Record<string, JsonValue> } {
-  if (node.config.mode === "duration") {
-    return { resumeAt: new Date(Date.parse(now) + node.config.minutes * 60_000).toISOString() };
-  }
-  if (node.config.mode === "todo-comment") {
-    const { todoId } = run.trigger;
-    if (!todoId) {
-      throw new Error(`Workflow Wait ${node.id} waits for the operator's comment on this run's Todo, `
-        + "but the run is not bound to one. Start it from a Todo — a todo-status Trigger, or a manual "
-        + "or Workflow Call start that carries a todoId.");
-    }
-    const { timeoutMinutes } = node.config;
-    return { resumeAt: new Date(Date.parse(now) + timeoutMinutes * 60_000).toISOString(),
-      resolvedConfig: { mode: "todo-comment", todoId, timeoutMinutes } };
-  }
-  const value = resolveBinding(node.config.timestamp, bindingContext(run));
-  if (typeof value !== "string" || Number.isNaN(Date.parse(value)) || new Date(value).toISOString() !== value) {
-    throw new Error("Workflow Wait timestamp must resolve to a canonical instant.");
-  }
-  return { resumeAt: value };
-}
-function endOutput(run: WorkflowRunDetail, node: EndNode): WorkflowNodeOutput {
-  let fields: Record<string, JsonValue> = {};
-  if (node.config.output) {
-    const value = resolveBinding(node.config.output, bindingContext(run));
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-      throw new Error(`Workflow End ${node.id} output must resolve to a JSON object.`);
-    }
-    fields = value as Record<string, JsonValue>;
-  }
-  return { text: node.config.message ?? "", fields };
-}
 export class WorkflowRunner {
   private readonly advances = new Map<string, Promise<WorkflowRunDetail>>();
 

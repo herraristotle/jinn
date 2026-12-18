@@ -45,7 +45,7 @@
       ]
     },
     "packages/jinn/src/cli/setup.ts": {
-      "lines": 706,
+      "lines": 694,
       "exempt": [
         "complexity",
         "max-depth",
@@ -104,7 +104,7 @@
       ]
     },
     "packages/jinn/src/cron/__tests__/runner.test.ts": {
-      "lines": 489
+      "lines": 487
     },
     "packages/jinn/src/cron/runner.ts": {
       "exempt": [
@@ -128,7 +128,7 @@
       "lines": 583
     },
     "packages/jinn/src/engines/__tests__/codex-mcp-args.test.ts": {
-      "lines": 422
+      "lines": 419
     },
     "packages/jinn/src/engines/__tests__/codex.test.ts": {
       "lines": 811
@@ -148,14 +148,14 @@
       ]
     },
     "packages/jinn/src/engines/antigravity.ts": {
-      "lines": 592,
+      "lines": 578,
       "exempt": [
         "complexity",
         "max-lines-per-function"
       ]
     },
     "packages/jinn/src/engines/claude-interactive.ts": {
-      "lines": 1844,
+      "lines": 1806,
       "exempt": [
         "complexity",
         "max-lines-per-function"
@@ -167,14 +167,14 @@
       ]
     },
     "packages/jinn/src/engines/codex-interactive.ts": {
-      "lines": 591,
+      "lines": 580,
       "exempt": [
         "complexity",
         "max-lines-per-function"
       ]
     },
     "packages/jinn/src/engines/codex.ts": {
-      "lines": 1038,
+      "lines": 982,
       "exempt": [
         "complexity",
         "max-depth",
@@ -182,7 +182,7 @@
       ]
     },
     "packages/jinn/src/engines/grok-interactive.ts": {
-      "lines": 471,
+      "lines": 460,
       "exempt": [
         "complexity",
         "max-depth",
@@ -196,7 +196,7 @@
       ]
     },
     "packages/jinn/src/engines/grok.ts": {
-      "lines": 790,
+      "lines": 764,
       "exempt": [
         "complexity",
         "max-depth",
@@ -228,7 +228,7 @@
       ]
     },
     "packages/jinn/src/engines/pi.ts": {
-      "lines": 448,
+      "lines": 440,
       "exempt": [
         "complexity",
         "max-depth",
@@ -242,7 +242,7 @@
       ]
     },
     "packages/jinn/src/engines/pty-stream.ts": {
-      "lines": 379,
+      "lines": 370,
       "exempt": [
         "max-lines-per-function"
       ]
@@ -277,7 +277,7 @@
       "lines": 556
     },
     "packages/jinn/src/gateway/__tests__/delegations-route.test.ts": {
-      "lines": 1074
+      "lines": 955
     },
     "packages/jinn/src/gateway/__tests__/external-turns.test.ts": {
       "lines": 485
@@ -287,9 +287,6 @@
     },
     "packages/jinn/src/gateway/__tests__/lifecycle-stop.test.ts": {
       "lines": 525
-    },
-    "packages/jinn/src/gateway/__tests__/org-update.test.ts": {
-      "lines": 341
     },
     "packages/jinn/src/gateway/__tests__/session-comm-guards.test.ts": {
       "lines": 361
@@ -316,7 +313,7 @@
       "lines": 631
     },
     "packages/jinn/src/gateway/api.ts": {
-      "lines": 5114,
+      "lines": 5007,
       "exempt": [
         "complexity",
         "max-depth",
@@ -400,7 +397,7 @@
       ]
     },
     "packages/jinn/src/gateway/org.ts": {
-      "lines": 389,
+      "lines": 352,
       "exempt": [
         "complexity",
         "max-depth",
@@ -414,7 +411,7 @@
       ]
     },
     "packages/jinn/src/gateway/server.ts": {
-      "lines": 1305,
+      "lines": 1236,
       "exempt": [
         "complexity",
         "max-depth",
@@ -488,9 +485,6 @@
     "packages/jinn/src/mcp/__tests__/delegation-tools.test.ts": {
       "lines": 336
     },
-    "packages/jinn/src/mcp/__tests__/engine-wiring.test.ts": {
-      "lines": 351
-    },
     "packages/jinn/src/mcp/__tests__/knowledge-tools.test.ts": {
       "lines": 309
     },
@@ -504,7 +498,7 @@
       "lines": 838
     },
     "packages/jinn/src/mcp/__tests__/work-item-tools.test.ts": {
-      "lines": 1253
+      "lines": 1173
     },
     "packages/jinn/src/mcp/approval-tools.ts": {
       "exempt": [
@@ -512,7 +506,7 @@
       ]
     },
     "packages/jinn/src/mcp/attachment.ts": {
-      "lines": 346,
+      "lines": 325,
       "exempt": [
         "complexity",
         "max-lines-per-function"
@@ -615,7 +609,7 @@
       "lines": 824
     },
     "packages/jinn/src/sessions/__tests__/context.test.ts": {
-      "lines": 730
+      "lines": 691
     },
     "packages/jinn/src/sessions/__tests__/delegation-completion-contract.test.ts": {
       "lines": 318
@@ -640,7 +634,7 @@
       ]
     },
     "packages/jinn/src/sessions/context.ts": {
-      "lines": 906,
+      "lines": 872,
       "exempt": [
         "complexity",
         "max-depth",
@@ -654,15 +648,14 @@
       ]
     },
     "packages/jinn/src/sessions/fork.ts": {
-      "lines": 363,
+      "lines": 311,
       "exempt": [
         "complexity",
-        "max-depth",
         "max-lines-per-function"
       ]
     },
     "packages/jinn/src/sessions/manager.ts": {
-      "lines": 530,
+      "lines": 510,
       "exempt": [
         "complexity",
         "max-lines-per-function",
@@ -779,7 +772,7 @@
       ]
     },
     "packages/jinn/src/shared/models.ts": {
-      "lines": 701,
+      "lines": 628,
       "exempt": [
         "complexity"
       ]
@@ -791,7 +784,7 @@
       ]
     },
     "packages/jinn/src/shared/types.ts": {
-      "lines": 838
+      "lines": 807
     },
     "packages/jinn/src/stt/__tests__/settings-store.test.ts": {
       "lines": 314
@@ -900,7 +893,7 @@
       "lines": 348
     },
     "packages/jinn/src/workflows/__tests__/reminder-ladder.test.ts": {
-      "lines": 469
+      "lines": 468
     },
     "packages/jinn/src/workflows/__tests__/repository-definitions.test.ts": {
       "lines": 675
@@ -982,7 +975,7 @@
       ]
     },
     "packages/jinn/src/workflows/runner.ts": {
-      "lines": 1015,
+      "lines": 960,
       "exempt": [
         "complexity",
         "max-depth",
@@ -991,7 +984,7 @@
       ]
     },
     "packages/jinn/src/workflows/service.ts": {
-      "lines": 480,
+      "lines": 445,
       "exempt": [
         "complexity",
         "max-depth"
@@ -1046,7 +1039,7 @@
       "lines": 514
     },
     "packages/web/src/components/chat/__tests__/employee-picker.test.tsx": {
-      "lines": 410
+      "lines": 409
     },
     "packages/web/src/components/chat/__tests__/model-selector-row.test.tsx": {
       "lines": 328
@@ -1079,13 +1072,13 @@
       ]
     },
     "packages/web/src/components/chat/chat-employee-picker.tsx": {
-      "lines": 315,
+      "lines": 308,
       "exempt": [
         "max-lines-per-function"
       ]
     },
     "packages/web/src/components/chat/chat-input.tsx": {
-      "lines": 1039,
+      "lines": 1038,
       "exempt": [
         "@typescript-eslint/no-floating-promises",
         "complexity",
@@ -1101,7 +1094,7 @@
       ]
     },
     "packages/web/src/components/chat/chat-pane.tsx": {
-      "lines": 547,
+      "lines": 533,
       "exempt": [
         "@typescript-eslint/no-floating-promises",
         "complexity",
@@ -1109,7 +1102,7 @@
       ]
     },
     "packages/web/src/components/chat/chat-sidebar.tsx": {
-      "lines": 1767,
+      "lines": 1765,
       "exempt": [
         "@typescript-eslint/no-floating-promises",
         "complexity",
@@ -1195,7 +1188,7 @@
       ]
     },
     "packages/web/src/components/chat/model-selector-row.tsx": {
-      "lines": 525,
+      "lines": 483,
       "exempt": [
         "complexity",
         "max-lines-per-function"
@@ -1419,7 +1412,7 @@
       ]
     },
     "packages/web/src/lib/api.ts": {
-      "lines": 1075,
+      "lines": 1062,
       "exempt": [
         "complexity"
       ]
@@ -1468,7 +1461,7 @@
       ]
     },
     "packages/web/src/routes/chat/page.tsx": {
-      "lines": 996,
+      "lines": 963,
       "exempt": [
         "@typescript-eslint/no-floating-promises",
         "complexity",
@@ -1568,7 +1561,7 @@
       ]
     },
     "packages/web/src/routes/settings/page.tsx": {
-      "lines": 1395,
+      "lines": 1368,
       "exempt": [
         "complexity",
         "max-lines-per-function"

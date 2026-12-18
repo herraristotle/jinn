@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CompactionStreamGate, sseEventToDeltas } from "../claude-interactive.js";
+import { CompactionStreamGate } from "../claude-interactive.js";
+import { sseEventToDeltas } from "../claude-deltas.js";
 import type { StreamDelta } from "../../shared/types.js";
 
 const text = (content: string): StreamDelta[] => [{ type: "text", content }];

@@ -3,11 +3,10 @@ import type {
   ModelInfo,
   ModelRegistry,
   EngineRegistryEntry,
-  EffortMechanism,
   EngineModelsConfig,
 } from "./types.js";
 import { logger } from "./logger.js";
-import { resolveBin, isInstalled } from "./resolve-bin.js";
+import { resolveBin } from "./resolve-bin.js";
 import { discoverPiModels } from "./pi-models.js";
 import { discoverOmpModels } from "./omp-models.js";
 import { discoverOpenCodeModels } from "./opencode-models.js";
@@ -28,16 +27,36 @@ import {
 } from "./antigravity-models.js";
 import {
   discoverGrokModels,
-  GROK_EFFORT_LEVELS,
   knownGrokModels,
   type GrokModelDiscovery,
 } from "./grok-models.js";
 import {
   discoverHermesModels,
   knownHermesModels,
-  HERMES_EFFORT_LEVELS,
   type HermesModelDiscovery,
 } from "./hermes-models.js";
+import {
+  EFFORT_MECHANISM,
+  ENGINE_NAMES,
+  PTY_VIEW_ENGINE_NAMES,
+  SYNTH_DEFAULTS,
+  engineAvailable,
+  engineBinOverride,
+  fromEngineModelsConfig,
+  mergeDiscoveredModels,
+  mergeDiscoveredGrokModels,
+  type EngineName,
+} from "./models-catalog.js";
+
+export {
+  CODEX_DEFAULT_MODEL,
+  ENGINE_NAMES,
+  PTY_VIEW_ENGINE_NAMES,
+  engineAvailable,
+  engineUnavailableMessage,
+  isKnownEngine,
+} from "./models-catalog.js";
+export type { EngineName, PtyViewEngineName } from "./models-catalog.js";
 
 /**
  * Model + capability registry — the single source of truth for which engines and
@@ -53,100 +72,6 @@ import {
  * UI can hide engines you don't have.
  */
 
-/** Engines registered in this build (mirrors server.ts engine map). */
-export const ENGINE_NAMES = ["claude", "codex", "antigravity", "grok", "pi", "hermes", "opencode", "omp"] as const;
-export type EngineName = (typeof ENGINE_NAMES)[number];
-export const PTY_VIEW_ENGINE_NAMES = ["claude", "codex", "antigravity", "grok", "hermes"] as const; // engines with a /ws/pty view
-export type PtyViewEngineName = (typeof PTY_VIEW_ENGINE_NAMES)[number];
-
-/** Binary name probed for each engine's availability (override via engines.<name>.bin). */
-const ENGINE_BIN: Record<EngineName, string> = {
-  claude: "claude",
-  codex: "codex",
-  antigravity: "agy",
-  grok: "grok",
-  pi: "pi",
-  hermes: "hermes",
-  opencode: "opencode",
-  omp: "omp",
-};
-
-const EFFORT_MECHANISM: Record<EngineName, EffortMechanism> = {
-  claude: "claude-flag",
-  codex: "codex-config",
-  antigravity: "none",
-  grok: "grok-flag",
-  pi: "pi-flag",
-  hermes: "none",
-  opencode: "none",
-  omp: "pi-flag",
-};
-
-export const CODEX_DEFAULT_MODEL = "gpt-5.5";
-
-/** Conservative per-engine defaults used when synthesizing (no `models:` block). */
-const SYNTH_DEFAULTS: Record<EngineName, { supportsEffort: boolean; effortLevels: string[]; fallbackModel: string }> = {
-  claude: { supportsEffort: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], fallbackModel: "opus" },
-  codex: { supportsEffort: true, effortLevels: ["low", "medium", "high", "xhigh"], fallbackModel: CODEX_DEFAULT_MODEL },
-  antigravity: { supportsEffort: false, effortLevels: [], fallbackModel: "Gemini 3.5 Flash (Medium)" },
-  grok: { supportsEffort: true, effortLevels: GROK_EFFORT_LEVELS, fallbackModel: "grok-build" },
-  // Placeholder shown only in the brief window before pi discovery completes; the
-  // provider/id form keeps it well-typed for the engine's split.
-  pi: { supportsEffort: false, effortLevels: [], fallbackModel: "ollama/gemma4:12b" },
-  hermes: { supportsEffort: false, effortLevels: HERMES_EFFORT_LEVELS, fallbackModel: "openai-codex:gpt-5.5" },
-  opencode: { supportsEffort: false, effortLevels: [], fallbackModel: "opencode/big-pickle" },
-  omp: { supportsEffort: true, effortLevels: ["minimal", "low", "medium", "high", "xhigh"], fallbackModel: "local/big-pickle" },
-};
-
-/** Optional per-engine `bin` override from config. */
-function engineBinOverride(config: JinnConfig, name: EngineName): string | undefined {
-  return (config.engines as unknown as Record<string, { bin?: string } | undefined>)[name]?.bin;
-}
-
-/** PATH probing is the expensive part of building the registry on a WSL/network
- *  PATH; a burst of registry rebuilds must not re-stat every directory per engine.
- *  A short TTL still notices a CLI installed while the gateway is running, and
- *  the six-hour model refresh is far outside it. */
-const availabilityCache = new Map<string, { at: number; available: boolean }>();
-const AVAILABILITY_TTL_MS = 30_000;
-
-/** Whether an engine's binary is installed (gates UI visibility). */
-export function engineAvailable(config: JinnConfig, name: EngineName): boolean {
-  const bin = ENGINE_BIN[name];
-  // Unknown engine name (e.g. a typo in config.sessions.fallbackEngine) → not available.
-  if (!bin) return false;
-  const override = engineBinOverride(config, name);
-  const key = `${bin}\0${override ?? ""}`;
-  const cached = availabilityCache.get(key);
-  const now = Date.now();
-  if (cached && now - cached.at < AVAILABILITY_TTL_MS) return cached.available;
-  const available = isInstalled(bin, override);
-  availabilityCache.set(key, { at: now, available });
-  return available;
-}
-
-/** Type guard: is `name` one of the known engines? */
-export function isKnownEngine(name: string): name is EngineName {
-  return (ENGINE_NAMES as readonly string[]).includes(name);
-}
-
-/** Install hint per engine, surfaced when a missing CLI blocks a session. */
-const ENGINE_INSTALL_HINT: Record<EngineName, string> = {
-  claude: "npm install -g @anthropic-ai/claude-code",
-  codex: "npm install -g @openai/codex",
-  antigravity: "install the Antigravity CLI (agy)",
-  grok: "npm install -g @xai-official/grok, then run grok once to authenticate",
-  pi: "install the Pi CLI",
-  hermes: "install the Hermes CLI: curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
-  opencode: "install OpenCode v2: curl -fsSL https://opencode.ai/install | bash",
-  omp: "install oh-my-pi: curl -fsSL https://raw.githubusercontent.com/can1357/oh-my-pi/main/install.sh | bash",
-};
-
-/** Actionable error message for a session blocked by a missing engine binary. */
-export function engineUnavailableMessage(config: JinnConfig, name: EngineName): string {
-  const bin = engineBinOverride(config, name) || ENGINE_BIN[name];
-  return `Engine "${name}" is not available — the "${bin}" CLI was not found on your PATH. Install it (${ENGINE_INSTALL_HINT[name]}) or set engines.${name}.bin in config.yaml to its full path, then retry.`;
-}
 
 /** Snapshot of dynamically-discovered Pi models (null until first discovery). */
 let discoveredPiModels: ModelInfo[] | null = null;
@@ -398,52 +323,45 @@ export function effortLevelsForModel(config: JinnConfig, engine: string, modelId
   return model?.supportsEffort ? model.effortLevels : [];
 }
 
+/** One engine's registry entry. Dynamic engine model discovery overrides
+ *  both the config block and synthesis. */
+function buildEngineEntry(
+  name: EngineName,
+  config: JinnConfig,
+  block: JinnConfig["models"],
+  synthesized: ModelRegistry,
+): EngineRegistryEntry {
+  const available = engineAvailable(config, name);
+  if (name === "claude") return buildClaudeEntry(config, block?.claude, synthesized[name], available);
+  if (name === "codex") return buildCodexEntry(config, block?.codex, synthesized[name], available);
+  if (name === "antigravity") return buildAntigravityEntry(config, block?.antigravity, synthesized[name], available);
+  if (name === "pi") return buildPiEntry(config, block?.pi, synthesized[name], available);
+  if (name === "grok") return buildGrokEntry(config, block?.grok, synthesized[name], available);
+  if (name === "hermes") return buildHermesEntry(config, block?.hermes, synthesized[name], available);
+  if (name === "opencode" || name === "omp") {
+    return buildDiscoveredEntry({
+      name,
+      config,
+      engineBlock: block?.[name],
+      synthEntry: synthesized[name],
+      available,
+      discovered: name === "opencode" ? discoveredOpenCodeModels : discoveredOmpModels,
+      effortMechanism: name === "opencode" ? "none" : "pi-flag",
+    });
+  }
+  const engineBlock = block?.[name];
+  // Engine omitted from the block → keep the synthesized entry.
+  return engineBlock
+    ? fromEngineModelsConfig(name, engineBlock, available)
+    : synthesized[name];
+}
+
 /** Build the registry without touching the cache (used by getModelRegistry + tests). */
 export function buildRegistry(config: JinnConfig): ModelRegistry {
   const synthesized = synthesizeFromEngineConfig(config);
-  const block = config.models;
-
   const registry: ModelRegistry = {};
   for (const name of ENGINE_NAMES) {
-    const available = engineAvailable(config, name);
-    // Dynamic engine model discovery overrides
-    // both the config block and synthesis.
-    if (name === "claude") {
-      registry[name] = buildClaudeEntry(config, block?.claude, synthesized[name], available);
-      continue;
-    }
-    if (name === "codex") {
-      registry[name] = buildCodexEntry(config, block?.codex, synthesized[name], available);
-      continue;
-    }
-    if (name === "antigravity") {
-      registry[name] = buildAntigravityEntry(config, block?.antigravity, synthesized[name], available);
-      continue;
-    }
-    if (name === "pi") {
-      registry[name] = buildPiEntry(config, block?.pi, synthesized[name], available);
-      continue;
-    }
-    if (name === "grok") {
-      registry[name] = buildGrokEntry(config, block?.grok, synthesized[name], available);
-      continue;
-    }
-    if (name === "hermes") {
-      registry[name] = buildHermesEntry(config, block?.hermes, synthesized[name], available);
-      continue;
-    }
-    if (name === "opencode") {
-      registry[name] = buildDiscoveredEntry("opencode", config, block?.opencode, synthesized[name], available, discoveredOpenCodeModels, "none");
-      continue;
-    }
-    if (name === "omp") {
-      registry[name] = buildDiscoveredEntry("omp", config, block?.omp, synthesized[name], available, discoveredOmpModels, "pi-flag");
-      continue;
-    }
-    const engineBlock = block?.[name];
-    registry[name] = engineBlock
-      ? fromEngineModelsConfig(name, engineBlock, available)
-      : synthesized[name]; // engine omitted from the block → keep the synthesized entry
+    registry[name] = buildEngineEntry(name, config, config.models, synthesized);
   }
   return Object.fromEntries(ENGINE_NAMES.map((n) => [n, { ...registry[n], supportsPty: (PTY_VIEW_ENGINE_NAMES as readonly string[]).includes(n) }])) as ModelRegistry;
 }
@@ -604,16 +522,27 @@ function buildHermesEntry(
   return { name: "hermes", available, defaultModel: known.defaultModel || synthEntry.defaultModel, effortMechanism: "none", models: known.models };
 }
 
+/** The seven facts `buildDiscoveredEntry` weighs, assembled by the caller. */
+interface DiscoveredEntryInput {
+  name: EngineName;
+  config: JinnConfig;
+  engineBlock: EngineModelsConfig | undefined;
+  synthEntry: EngineRegistryEntry;
+  available: boolean;
+  discovered: ModelInfo[] | null;
+  effortMechanism: EngineRegistryEntry["effortMechanism"];
+}
+
 /** Registry entry for an engine whose discovery returns a plain model list. */
-function buildDiscoveredEntry(
-  name: EngineName,
-  config: JinnConfig,
-  engineBlock: EngineModelsConfig | undefined,
-  synthEntry: EngineRegistryEntry,
-  available: boolean,
-  discovered: ModelInfo[] | null,
-  effortMechanism: EngineRegistryEntry["effortMechanism"],
-): EngineRegistryEntry {
+function buildDiscoveredEntry({
+  name,
+  config,
+  engineBlock,
+  synthEntry,
+  available,
+  discovered,
+  effortMechanism,
+}: DiscoveredEntryInput): EngineRegistryEntry {
   const pinned = (config.engines as unknown as Record<string, { model?: string } | undefined>)[name]?.model;
   if (discovered && discovered.length > 0) {
     let models = discovered;
@@ -697,115 +626,3 @@ export function synthesizeFromEngineConfig(config: JinnConfig): ModelRegistry {
   return registry;
 }
 
-function mergeDiscoveredModels(
-  discovered: ModelInfo[],
-  block: EngineModelsConfig | undefined,
-  opts: { configuredOverridesDiscovered: boolean },
-): ModelInfo[] {
-  if (!block) return discovered;
-
-  const configured = new Map(block.models.map((m) => [m.id, m]));
-  const hidden = new Set(block.hidden ?? []);
-  const seen = new Set<string>();
-  const merged = discovered.filter((model) => !hidden.has(model.id)).map((model) => {
-    seen.add(model.id);
-    const configuredModel = configured.get(model.id);
-    if (!configuredModel) return model;
-    if (!opts.configuredOverridesDiscovered) {
-      // Discovery stays authoritative for label/effort (a stale configured label
-      // must not mask the live one). A contextWindow is different: it is purely
-      // additive when the entry has none. The offline Claude alias fallback ships
-      // without one, so without this the operator's configured window was dropped
-      // and the engine menu lost its context meter entirely whenever discovery
-      // failed. Fill the gap; never overwrite a discovered value.
-      if (typeof model.contextWindow !== "number" && typeof configuredModel.contextWindow === "number") {
-        return { ...model, contextWindow: configuredModel.contextWindow };
-      }
-      return model;
-    }
-
-    const supportsEffort = configuredModel.supportsEffort ?? model.supportsEffort;
-    return {
-      id: model.id,
-      label: configuredModel.label || model.label,
-      supportsEffort,
-      effortLevels: supportsEffort ? (configuredModel.effortLevels ?? model.effortLevels) : [],
-      ...(typeof configuredModel.contextWindow === "number"
-        ? { contextWindow: configuredModel.contextWindow }
-        : typeof model.contextWindow === "number"
-          ? { contextWindow: model.contextWindow }
-          : {}),
-    };
-  });
-
-  for (const configuredModel of block.models) {
-    if (hidden.has(configuredModel.id)) continue;
-    if (!seen.has(configuredModel.id)) merged.push(modelInfoFromConfigEntry(configuredModel));
-  }
-  return merged;
-}
-
-function modelInfoFromConfigEntry(m: EngineModelsConfig["models"][number]): ModelInfo {
-  const supportsEffort = m.supportsEffort ?? false;
-  return {
-    id: m.id,
-    label: m.label || m.id,
-    supportsEffort,
-    effortLevels: supportsEffort ? (m.effortLevels ?? []) : [],
-    ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}),
-  };
-}
-
-function fromEngineModelsConfig(
-  name: EngineName,
-  block: EngineModelsConfig,
-  available: boolean,
-  pinnedModel?: string,
-): EngineRegistryEntry {
-  const hidden = new Set(block.hidden ?? []);
-  const models: ModelInfo[] = (block.models ?? []).filter((m) => !hidden.has(m.id)).map((m) => {
-    return modelInfoFromConfigEntry(m);
-  });
-  const validDefault = (id: string | undefined) => id && models.some((m) => m.id === id) ? id : undefined;
-  const defaultModel = validDefault(pinnedModel) ?? validDefault(block.default) ?? models[0]?.id ?? SYNTH_DEFAULTS[name].fallbackModel;
-  return {
-    name,
-    available,
-    defaultModel,
-    effortMechanism: block.effortMechanism ?? EFFORT_MECHANISM[name],
-    models,
-  };
-}
-
-function mergeDiscoveredGrokModels(discovered: ModelInfo[], block: EngineModelsConfig | undefined): ModelInfo[] {
-  if (!block) return discovered;
-
-  const configured = new Map(block.models.map((m) => [m.id, m]));
-  const hidden = new Set(block.hidden ?? []);
-  const seen = new Set<string>();
-  const merged = discovered.filter((model) => !hidden.has(model.id)).map((model) => {
-    seen.add(model.id);
-    const configuredModel = configured.get(model.id);
-    if (!configuredModel) return model;
-
-    const supportsEffort = configuredModel.supportsEffort ?? model.supportsEffort;
-    return {
-      id: model.id,
-      label: configuredModel.label || model.label,
-      supportsEffort,
-      effortLevels: supportsEffort ? (configuredModel.effortLevels ?? model.effortLevels) : [],
-      ...(typeof configuredModel.contextWindow === "number"
-        ? { contextWindow: configuredModel.contextWindow }
-        : typeof model.contextWindow === "number"
-          ? { contextWindow: model.contextWindow }
-          : {}),
-    };
-  });
-
-  for (const configuredModel of block.models) {
-    if (hidden.has(configuredModel.id)) continue;
-    if (!seen.has(configuredModel.id)) merged.push(modelInfoFromConfigEntry(configuredModel));
-  }
-
-  return merged;
-}
